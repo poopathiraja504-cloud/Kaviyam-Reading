@@ -28,6 +28,8 @@ export default function BookDetails({
     const res = (translations[lang] as Record<string, any>)[key];
     return typeof res === "string" ? res : key;
   };
+  const canReadOnline = Boolean(book.pdfUrl || (book.storagePath && book.allowReadOnline) || book.chapters.length > 0);
+  const canDownload = book.allowDownload === true || (!book.storagePath && Boolean(book.pdfUrl));
 
   return (
     <div className="space-y-6 font-sans pb-12 max-w-6xl mx-auto">
@@ -112,13 +114,14 @@ export default function BookDetails({
           <div className="flex flex-wrap items-center gap-4 pt-4">
             <button
               onClick={() => onStartReading(1)}
+              disabled={!canReadOnline}
               className="px-8 py-3.5 rounded-xl bg-gradient-to-r from-[#4A0E17] via-[#5C121E] to-[#3B0B12] text-[#D4AF37] font-bold text-sm shadow-xl hover:brightness-110 active:scale-95 transition-all flex items-center gap-2"
             >
               <BookOpen className="w-4 h-4 fill-current" />
-              <span>{book.pdfUrl ? (lang === "ta" ? "PDF படிக்க (Read Online)" : "Read PDF Online") : t("startReadingNow")}</span>
+              <span>{canReadOnline ? (book.pdfUrl || book.storagePath ? (lang === "ta" ? "PDF படிக்க" : "Read PDF Online") : t("startReadingNow")) : (lang === "ta" ? "ஆன்லைன் வாசிப்பு இல்லை" : "Online reading unavailable")}</span>
             </button>
 
-            {book.pdfUrl && onDownloadBook && (
+            {(book.pdfUrl || book.storagePath) && canDownload && onDownloadBook && (
               <button
                 onClick={() => onDownloadBook(book)}
                 className="px-6 py-3.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shadow-md hover:bg-amber-400 active:scale-95 transition-all flex items-center gap-2"

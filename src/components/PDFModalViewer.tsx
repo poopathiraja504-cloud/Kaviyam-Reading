@@ -31,6 +31,7 @@ interface PDFModalViewerProps {
   onClose: () => void;
   onDownload: (book: Book) => void;
   isDark?: boolean;
+  allowDownload?: boolean;
 }
 
 export const PDFModalViewer: React.FC<PDFModalViewerProps> = ({
@@ -38,6 +39,7 @@ export const PDFModalViewer: React.FC<PDFModalViewerProps> = ({
   onClose,
   onDownload,
   isDark = true,
+  allowDownload = true,
 }) => {
   const [numPages, setNumPages] = useState<number>(book.pageCount || 1);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -419,17 +421,19 @@ export const PDFModalViewer: React.FC<PDFModalViewerProps> = ({
         {/* Right: Download PDF & Fullscreen */}
         <div className="flex items-center gap-2">
           {/* Prominent Download Button */}
-          <button
-            onClick={() => onDownload(book)}
-            className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-md shadow-amber-500/20 hover:from-amber-400 hover:to-amber-500 active:scale-95 transition-all"
-            title={`${book.title} முழு PDF பதிவிறக்கம் செய்க`}
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>PDF பதிவிறக்கு</span>
-            {book.fileSize && (
-              <span className="hidden sm:inline opacity-80 text-[10px]">({book.fileSize})</span>
-            )}
-          </button>
+          {allowDownload && (
+            <button
+              onClick={() => onDownload(book)}
+              className="flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-md shadow-amber-500/20 hover:from-amber-400 hover:to-amber-500 active:scale-95 transition-all"
+              title={`${book.title} முழு PDF பதிவிறக்கம் செய்க`}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>PDF பதிவிறக்கு</span>
+              {book.fileSize && (
+                <span className="hidden sm:inline opacity-80 text-[10px]">({book.fileSize})</span>
+              )}
+            </button>
+          )}
 
           <button
             onClick={handleToggleFullscreen}
@@ -590,13 +594,15 @@ export const PDFModalViewer: React.FC<PDFModalViewerProps> = ({
                   முந்தைய பக்கம்
                 </button>
 
-                <button
-                  onClick={() => onDownload(book)}
-                  className="flex items-center gap-1.5 text-xs font-bold text-amber-400 hover:underline"
-                >
-                  <Download className="h-4 w-4" />
-                  முழு PDF பதிவிறக்கு
-                </button>
+                {allowDownload && (
+                  <button
+                    onClick={() => onDownload(book)}
+                    className="flex items-center gap-1.5 text-xs font-bold text-amber-400 hover:underline"
+                  >
+                    <Download className="h-4 w-4" />
+                    முழு PDF பதிவிறக்கு
+                  </button>
+                )}
 
                 <button
                   onClick={handleNextPage}

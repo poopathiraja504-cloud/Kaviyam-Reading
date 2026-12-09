@@ -1,44 +1,149 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default fallback: deny all access
-    match /{document=**} {
-      allow read, write: if false;
+    function signedIn() {
+      return request.auth != null;
     }
 
-    // User profiles & subcollections (e.g., /users/{userId}/bookmarks/{bookId}):
-    // strictly restricted so that each user can only read/write their own data
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    function userRole() {
+      return signedIn()
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : "none";
+    }
 
-      match /{allPaths=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+    function isEditor() {
+      return signedIn() && userRole() in ["editor", "admin"];
+    }
+
+    function isAdmin() {
+      return signedIn() && userRole() == "admin";
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == "user";
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.email == resource.data.email);
+      allow delete: if isAdmin();
+
+      match /{privateCollection}/{documentId} {
+        allow read, write: if signedIn() && request.auth.uid == uid
+          && privateCollection != "roles";
       }
     }
 
-    // User emails: readable and writable only if recipient matches authenticated user's email; create allowed for notifications
-    match /emails/{emailId} {
-      allow read, delete: if request.auth != null && request.auth.token.email != null && resource.data.recipient.lower() == request.auth.token.email.lower();
-      allow create: if true;
-      allow update: if request.auth != null && request.auth.token.email != null && resource.data.recipient.lower() == request.auth.token.email.lower() && request.resource.data.recipient.lower() == request.auth.token.email.lower();
-    }
-
-    // Books catalog: readable publicly for library browsing, writable by authenticated users
     match /books/{bookId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+      allow read: if (resource.data.published == true
+          && resource.data.accessLevel == "public")
+        || (signedIn() && resource.data.published == true
+          && resource.data.accessLevel == "signed_in")
+        || isEditor();
+      allow create: if isEditor()
+        && request.resource.data.titleTamil is string
+        && request.resource.data.slug is string
+        && request.resource.data.authorName is string
+        && request.resource.data.descriptionTamil is string
+        && request.resource.data.contentType in ["book", "novel", "short_story", "poetry", "article", "politics", "history", "children", "current_affairs", "news_link"]
+        && request.resource.data.language in ["ta", "en"]
+        && request.resource.data.licenseType in ["public_domain", "cc", "original", "licensed"]
+        && request.resource.data.copyrightStatus in ["cleared", "public_domain", "cc", "licensed"]
+        && request.resource.data.allowOnlineReading is bool
+        && request.resource.data.allowDownload is bool
+        && request.resource.data.accessLevel in ["public", "signed_in"]
+        && request.resource.data.published is bool
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isEditor()
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.licenseType in ["public_domain", "cc", "original", "licensed"]
+        && request.resource.data.allowDownload is bool
+        && request.resource.data.published is bool;
+      allow delete: if isAdmin();
     }
 
-    // Security logs: unauthenticated clients can write audit entries (e.g. login attempts, dispatches, system events), authenticated users can read/write
-    match /logs/{logId} {
-      allow create: if true;
-      allow read, update, delete: if request.auth != null;
+    match /authors/{authorId} {
+      allow read: if true;
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
     }
 
-    // Test connection doc: public read for connection checks
-    match /test/{id} {
+    match /categories/{categoryId} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
+    match /poems/{poemId} {
+      allow read: if resource.data.published == true;
+      allow create, update: if isEditor();
+      allow delete: if isAdmin();
+    }
+
+    match /newsLinks/{newsId} {
+      allow read: if resource.data.published == true;
+      allow create: if isEditor()
+        && request.resource.data.headline is string
+        && request.resource.data.summary is string
+        && request.resource.data.sourceName is string
+        && request.resource.data.sourceUrl is string
+        && request.resource.data.sourceUrl.matches("https?://.+")
+        && request.resource.data.category is string
+        && request.resource.data.published is bool
+        && request.resource.data.licenseType in ["public_domain", "cc", "original", "licensed"]
+        && request.resource.data.licenseUrl is string
+        && request.resource.data.licenseUrl.matches("https?://.+")
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isEditor()
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.published is bool;
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isEditor() && request.resource.data.userId is string
+        && request.resource.data.title is string
+        && request.resource.data.body is string
+        && request.resource.data.type in ["new_book", "new_novel", "new_poem", "news_update", "admin_announcement"];
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["read"])
+        && request.resource.data.read is bool;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /readingProgress/{uid}/books/{bookId} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /downloads/{downloadId} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /feedback/{feedbackId} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.email is string
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 5000;
+      allow read: if isEditor();
+      allow update, delete: if isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isEditor();
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

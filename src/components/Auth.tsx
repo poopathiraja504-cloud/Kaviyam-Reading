@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { User } from "../types";
 import LiquidOTP from "./LiquidOTP";
 import { Language, translations } from "../utils/i18n";
+import TurnstileChallenge from "./TurnstileChallenge";
+import { verifyTurnstileToken, type TurnstileAction } from "../services/turnstileService";
 import { 
   BookOpen, 
   Mail, 
@@ -38,6 +40,7 @@ interface AuthProps {
 }
 
 export default function Auth({
+  onRegister,
   onLogin,
   onForgotPassword,
   onResendVerification,
@@ -45,6 +48,7 @@ export default function Auth({
   onPhoneLogin,
   onGuestLogin,
   onCancel,
+  initialMode = "login",
   lang = "ta",
   onLanguageChange,
 }: AuthProps) {
@@ -60,7 +64,9 @@ export default function Auth({
 
   // Auth modes: primary login ("email" | "mobile"), "forgot", "verification"
   const [authMethod, setAuthMethod] = useState<"email" | "mobile">("email");
-  const [viewState, setViewState] = useState<"standard" | "forgot" | "verification">("standard");
+  const [viewState, setViewState] = useState<"standard" | "register" | "forgot" | "verification">(
+    initialMode === "register" ? "register" : "standard",
+  );
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -85,6 +91,35 @@ export default function Auth({
   // Forgot password inputs & state
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotSubmitted, setForgotSubmitted] = useState(false);
+  const [registerName, setRegisterName] = useState("");
+  const [registerEmail, setRegisterEmail] = useState("");
+  const [registerPassword, setRegisterPassword] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const [isVerifyingTurnstile, setIsVerifyingTurnstile] = useState(false);
+
+  const verifyChallenge = async (action: TurnstileAction) => {
+    if (!turnstileToken) {
+      setErrorMsg(currentLang === "ta" ? "தொடர்வதற்கு பாதுகாப்புச் சரிபார்ப்பை முடிக்கவும்." : "Complete the security check to continue.");
+      return false;
+    }
+
+    setIsVerifyingTurnstile(true);
+    try {
+      await verifyTurnstileToken(turnstileToken, action);
+      setTurnstileToken(null);
+      setTurnstileResetKey((key) => key + 1);
+      return true;
+    } catch {
+      setTurnstileToken(null);
+      setTurnstileResetKey((key) => key + 1);
+      setErrorMsg(currentLang === "ta" ? "சரிபார்ப்பு தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்." : "Verification failed. Please try again.");
+      return false;
+    } finally {
+      setIsVerifyingTurnstile(false);
+    }
+  };
 
   // Switch to forgot password
   const handleOpenForgotPassword = () => {
@@ -104,6 +139,7 @@ export default function Auth({
       setErrorMsg(currentLang === "ta" ? "மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடவும்." : "Please enter your email and password.");
       return;
     }
+    if (!(await verifyChallenge("auth_login"))) return;
     setLoading(true);
     setErrorMsg(null);
     setInfoMsg(null);
@@ -121,14 +157,32 @@ export default function Auth({
     setLoading(false);
   };
 
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!registerName.trim() || !registerEmail.trim() || registerPassword.length < 6 || !acceptedTerms) {
+      setErrorMsg(currentLang === "ta" ? "பெயர், சரியான மின்னஞ்சல், குறைந்தது 6 எழுத்துக் கடவுச்சொல் மற்றும் விதிமுறைகள் ஒப்புதல் தேவை." : "Enter your name, a valid email, a password of at least 6 characters, and accept the terms.");
+      return;
+    }
+    if (!(await verifyChallenge("auth_register"))) return;
+
+    setLoading(true);
+    setErrorMsg(null);
+    const result = await onRegister(registerEmail.trim(), registerName.trim(), "", "", registerPassword);
+    if (!result.success) {
+      setErrorMsg(result.error || (currentLang === "ta" ? "கணக்கை உருவாக்க முடியவில்லை." : "Could not create the account."));
+    }
+    setLoading(false);
+  };
+
   // Handle Phone Auth
-  const handleSendPhoneOTP = (e: React.FormEvent) => {
+  const handleSendPhoneOTP = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPhone = phoneNumber.trim();
     if (cleanPhone.length < 10) {
       setErrorMsg(currentLang === "ta" ? "செல்லுபடியாகும் கைபேசி எண்ணை உள்ளிடவும் (10+ இலக்கங்கள்)." : "Please enter a valid phone number (10+ digits).");
       return;
     }
+    if (!(await verifyChallenge("auth_login"))) return;
     setErrorMsg(null);
     const simulatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
     setGeneratedOtp(simulatedOtp);
@@ -348,6 +402,15 @@ export default function Auth({
                   </div>
                 )}
 
+                <div className="mb-4">
+                  <TurnstileChallenge
+                    action="auth_login"
+                    resetKey={turnstileResetKey}
+                    onToken={setTurnstileToken}
+                    lang={currentLang}
+                  />
+                </div>
+
                 {/* EMAIL LOGIN FORM */}
                 {authMethod === "email" && (
                   <form onSubmit={handleLoginSubmit} className="space-y-4">
@@ -421,7 +484,7 @@ export default function Auth({
                     {/* Primary Button: Sign In -> */}
                     <button
                       type="submit"
-                      disabled={loading}
+                      disabled={loading || isVerifyingTurnstile || !import.meta.env.VITE_TURNSTILE_SITE_KEY}
                       id="signin-submit-btn"
                       className="w-full py-3.5 bg-[#3B0B12] hover:bg-[#2A060D] text-white font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-50 mt-2"
                     >
@@ -449,6 +512,11 @@ export default function Auth({
                       onClick={async () => {
                         setLoading(true);
                         setErrorMsg(null);
+                        const verified = await verifyChallenge("auth_login");
+                        if (!verified) {
+                          setLoading(false);
+                          return;
+                        }
                         const res = await onGoogleLogin();
                         if (!res.success) {
                           setErrorMsg(res.error || (currentLang === "ta" ? "Google உள்நுழைவு ரத்து செய்யப்பட்டது." : "Google Sign-In was cancelled."));
@@ -527,6 +595,75 @@ export default function Auth({
                     )}
                   </div>
                 )}
+
+                <div className="mt-5 text-center text-xs text-stone-600">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewState("register");
+                      setTurnstileToken(null);
+                      setErrorMsg(null);
+                      setTurnstileResetKey((key) => key + 1);
+                    }}
+                    className="font-bold text-[#5C121E] hover:underline"
+                  >
+                    {currentLang === "ta" ? "புதிய கணக்கு உருவாக்கு" : "Create a new account"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {viewState === "register" && (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <h2 className="text-2xl font-serif font-bold text-stone-900">
+                    {currentLang === "ta" ? "புதிய கணக்கு" : "Create your account"}
+                  </h2>
+                  <p className="text-xs text-stone-500 mt-1">
+                    {currentLang === "ta" ? "காவியம் வாசிப்பில் இணைந்து உங்கள் வாசிப்புப் பயணத்தைத் தொடங்குங்கள்." : "Join Kaviyam Reading and begin your reading journey."}
+                  </p>
+                </div>
+                {errorMsg && (
+                  <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700" role="alert">{errorMsg}</p>
+                )}
+                <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                  <div>
+                    <label htmlFor="register-name" className="mb-1 block text-xs font-semibold text-stone-700">
+                      {currentLang === "ta" ? "பெயர்" : "Name"}
+                    </label>
+                    <input id="register-name" autoComplete="name" required value={registerName} onChange={(event) => setRegisterName(event.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="register-email" className="mb-1 block text-xs font-semibold text-stone-700">
+                      {currentLang === "ta" ? "மின்னஞ்சல் முகவரி" : "Email address"}
+                    </label>
+                    <input id="register-email" type="email" autoComplete="email" required value={registerEmail} onChange={(event) => setRegisterEmail(event.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  </div>
+                  <div>
+                    <label htmlFor="register-password" className="mb-1 block text-xs font-semibold text-stone-700">
+                      {currentLang === "ta" ? "கடவுச்சொல் (குறைந்தது 6 எழுத்துகள்)" : "Password (at least 6 characters)"}
+                    </label>
+                    <input id="register-password" type="password" autoComplete="new-password" minLength={6} required value={registerPassword} onChange={(event) => setRegisterPassword(event.target.value)} className="w-full rounded-xl border border-stone-200 px-3 py-2.5 text-sm" />
+                  </div>
+                  <label className="flex items-start gap-2 text-xs text-stone-600">
+                    <input type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} required className="mt-0.5" />
+                    <span>{currentLang === "ta" ? "சேவை விதிமுறைகள் மற்றும் தனியுரிமைக் கொள்கையை ஏற்கிறேன்." : "I accept the Terms of Service and Privacy Policy."}</span>
+                  </label>
+                  <TurnstileChallenge
+                    action="auth_register"
+                    resetKey={turnstileResetKey}
+                    onToken={setTurnstileToken}
+                    lang={currentLang}
+                  />
+                  <button type="submit" disabled={loading || isVerifyingTurnstile || !import.meta.env.VITE_TURNSTILE_SITE_KEY} className="w-full rounded-xl bg-[#3B0B12] py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                    {loading || isVerifyingTurnstile ? (currentLang === "ta" ? "சரிபார்க்கிறது..." : "Verifying...") : (currentLang === "ta" ? "கணக்கை உருவாக்கு" : "Create account")}
+                  </button>
+                </form>
+                <div className="text-center text-xs text-stone-600">
+                  <button type="button" onClick={() => { setViewState("standard"); setErrorMsg(null); setTurnstileToken(null); setTurnstileResetKey((key) => key + 1); }} className="font-bold text-[#5C121E] hover:underline">
+                    {currentLang === "ta" ? "ஏற்கனவே கணக்கு உள்ளதா? உள்நுழைக" : "Already have an account? Sign in"}
+                  </button>
+                </div>
               </div>
             )}
 

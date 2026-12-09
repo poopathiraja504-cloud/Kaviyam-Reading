@@ -5,7 +5,7 @@ import { Language, getStoredLanguage, setStoredLanguage } from "./utils/i18n";
 import { BookOpen, ChevronUp, Compass, X, LogIn } from "lucide-react";
 
 // Firebase Auth & Firestore
-import { auth, db } from "./firebase";
+import { auth, db, storage } from "./firebase";
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -16,10 +16,10 @@ import {
   signInWithRedirect,
   getRedirectResult,
   sendPasswordResetEmail,
-  signInAnonymously,
   UserCredential
 } from "firebase/auth";
-import { collection, doc, setDoc, getDocs } from "firebase/firestore";
+import { addDoc, collection, doc, setDoc, getDocs, getDoc, serverTimestamp } from "firebase/firestore";
+import { getBlob, getDownloadURL, ref as storageRef } from "firebase/storage";
 import { sendPhoneOtp, verifyPhoneOtp, clearRecaptchaVerifier } from "./lib/phoneAuth";
 
 // UI Components
@@ -33,6 +33,8 @@ import TamilLibrary from "./components/TamilLibrary";
 import Library from "./components/Library";
 import BookDetails from "./components/BookDetails";
 import Reader from "./components/Reader";
+import StoragePdfReader from "./components/StoragePdfReader";
+import NewsLinksPage from "./components/NewsLinksPage";
 import MyBooks from "./components/MyBooks";
 import ProgressDashboard from "./components/ProgressDashboard";
 import AIFeatures from "./components/AIFeatures";
@@ -47,6 +49,8 @@ import ComingSoonPage from "./components/ComingSoonPage";
 import SidebarPages from "./components/SidebarPages";
 import LevelsSystem from "./components/LevelsSystem";
 import { awardXp } from "./services/levelService";
+import { getPublishedBooks } from "./services/bookService";
+import type { FirestoreBook } from "./types/firestore";
 
 // Quiz Components & Auth Gates
 import QuizCenter from "./components/QuizCenter";
@@ -112,6 +116,7 @@ function tabToPath(tab: string, bookId?: string | null, quizId?: string | null):
   switch (tab) {
     case "home": return "/home";
     case "tamil-library": return "/tamil-library";
+    case "news": return "/news";
     case "catalog": return "/catalog";
     case "quizzes": return "/quizzes";
     case "word-finder": return "/word-finder";
@@ -136,6 +141,7 @@ function pathToTab(pathname: string): { tab: string; bookId?: string; quizId?: s
   if (clean === "/login") return { tab: "login" };
   if (clean === "/home" || clean === "/") return { tab: "home" };
   if (clean === "/tamil-library") return { tab: "tamil-library" };
+  if (clean === "/news") return { tab: "news" };
   if (clean === "/catalog" || clean === "/books" || clean === "/library") return { tab: "catalog" };
   if (clean === "/word-finder") return { tab: "word-finder" };
   if (clean.startsWith("/word-finder/")) return { tab: "word-finder", puzzleId: clean.replace("/word-finder/", "") };
@@ -171,6 +177,7 @@ function pathToTab(pathname: string): { tab: string; bookId?: string; quizId?: s
 const RECOGNIZED_TABS = [
   "home",
   "tamil-library",
+  "news",
   "catalog",
   "library",
   "mybooks",
@@ -267,6 +274,32 @@ const FEATURE_NAMES: Record<string, { en: string; ta: string }> = {
   "purchase-history": { en: "Purchase History", ta: "வாங்கிய வரலாறு" },
   "downloads": { en: "Downloads", ta: "பதிவிறக்கங்கள்" }
 };
+
+function toLibraryBook(record: FirestoreBook & Record<string, unknown>): Book {
+  const title = record.titleTamil || (typeof record.title === "string" ? record.title : "");
+  const content = record.contentTamil || "";
+  const legacyChapters = Array.isArray(record.chapters) ? record.chapters as Book["chapters"] : [];
+  return {
+    id: record.id,
+    title,
+    tamilTitle: title,
+    author: record.authorName || (typeof record.author === "string" ? record.author : ""),
+    description: record.descriptionTamil || (typeof record.description === "string" ? record.description : ""),
+    coverUrl: record.coverUrl || "",
+    genre: record.contentType || "book",
+    chapters: content ? [{ chapterTitle: title, content }] : legacyChapters,
+    rating: typeof record.rating === "number" ? record.rating : 0,
+    ratingCount: typeof record.ratingCount === "number" ? record.ratingCount : 0,
+    reviews: Array.isArray(record.reviews) ? record.reviews as Book["reviews"] : [],
+    pdfUrl: typeof record.pdfUrl === "string" ? record.pdfUrl : undefined,
+    storagePath: record.filePath,
+    isPdf: record.fileType === "pdf" || Boolean(record.filePath),
+    fileSize: typeof record.fileSize === "number" ? `${Math.round(record.fileSize / 1024 / 1024)} MB` : undefined,
+    pageCount: record.pageCount,
+    allowDownload: record.allowDownload,
+    allowReadOnline: record.allowOnlineReading,
+  };
+}
 
 function getFeatureName(tabId: string, lang: Language): string {
   const match = FEATURE_NAMES[tabId];
@@ -452,11 +485,21 @@ export default function App() {
 
   // Listen to Firebase Auth state change (REAL FIREBASE AUTH)
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         const uid = firebaseUser.uid;
         const userEmail = firebaseUser.email || (firebaseUser.phoneNumber ? `${firebaseUser.phoneNumber.replace(/[^0-9]/g, "")}@phone.kaviyam.com` : `user-${uid.substring(0, 6)}@kaviyam.com`);
         const fallbackName = firebaseUser.displayName || (firebaseUser.email ? firebaseUser.email.split("@")[0] : (firebaseUser.phoneNumber ? `Reader ${firebaseUser.phoneNumber}` : `Reader ${uid.substring(0, 6)}`));
+        let firestoreRole = "reader";
+        try {
+          const profileSnapshot = await getDoc(doc(db, "users", uid));
+          const roleValue = profileSnapshot.data()?.role;
+          if (roleValue === "user" || roleValue === "editor" || roleValue === "admin") {
+            firestoreRole = roleValue;
+          }
+        } catch (error) {
+          console.error("Could not load the signed-in user profile:", error);
+        }
 
         let foundUser = users.find((u) => u.id === uid || u.email.toLowerCase() === userEmail.toLowerCase());
 
@@ -465,7 +508,8 @@ export default function App() {
             ...foundUser,
             id: uid,
             email: userEmail,
-            isVerified: firebaseUser.emailVerified || true,
+            isVerified: firebaseUser.emailVerified,
+            role: firestoreRole,
             profile: {
               ...foundUser.profile,
               phoneNumber: firebaseUser.phoneNumber || foundUser.profile?.phoneNumber || ""
@@ -478,7 +522,8 @@ export default function App() {
             id: uid,
             email: userEmail,
             username: fallbackName,
-            isVerified: firebaseUser.emailVerified || true,
+            isVerified: firebaseUser.emailVerified,
+            role: firestoreRole,
             profile: {
               username: fallbackName,
               bio: "Kaviyam Reader authenticated via Firebase Auth",
@@ -496,15 +541,16 @@ export default function App() {
           localStorage.setItem("kaviyam_current_user", JSON.stringify(newUser));
         }
       } else {
-        // If not logged in via Firebase, maintain cached user session (guest, local, or preview Google session)
+        // Only guest sessions may be restored from local storage; authenticated identities must come from Firebase.
         const cached = localStorage.getItem("kaviyam_current_user");
         if (cached) {
           try {
             const parsed = JSON.parse(cached);
-            if (parsed && parsed.id) {
+            if (parsed?.id === "guest-user-session") {
               setCurrentUser(parsed);
             } else {
               setCurrentUser(null);
+              localStorage.removeItem("kaviyam_current_user");
             }
           } catch {
             setCurrentUser(null);
@@ -583,35 +629,37 @@ export default function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, [currentUser]);
 
-  // Load Initial Books
+  // Load only published records; preset books remain local and are never seeded into production Firestore.
   useEffect(() => {
     const fetchFirestoreBooks = async () => {
       try {
-        const booksSnapshot = await getDocs(collection(db, "books"));
-        if (!booksSnapshot.empty) {
-          const loadedBooks: Book[] = [];
-          booksSnapshot.forEach((docSnap) => {
-            loadedBooks.push(docSnap.data() as Book);
-          });
+        const publishedBooks = await getPublishedBooks(60, Boolean(auth.currentUser));
+        if (publishedBooks.length > 0) {
+          const loadedBooks = await Promise.all(publishedBooks.map(async (book) => {
+            let coverUrl = book.coverUrl || "";
+            if (book.coverPath) {
+              try {
+                coverUrl = await getDownloadURL(storageRef(storage, book.coverPath));
+              } catch (error) {
+                console.error(`Could not load cover for book ${book.id}:`, error);
+              }
+            }
+            return toLibraryBook({ ...book, coverUrl } as FirestoreBook & Record<string, unknown>);
+          }));
           setBooks(loadedBooks);
           localStorage.setItem("kaviyam_books", JSON.stringify(loadedBooks));
         } else {
           setBooks(PRESET_BOOKS);
           localStorage.setItem("kaviyam_books", JSON.stringify(PRESET_BOOKS));
-          for (const book of PRESET_BOOKS) {
-            try {
-              await setDoc(doc(db, "books", book.id), book);
-            } catch (_) {}
-          }
         }
       } catch (err) {
-        const cachedBooks = localStorage.getItem("kaviyam_books");
-        setBooks(cachedBooks ? JSON.parse(cachedBooks) : PRESET_BOOKS);
+        console.error("Could not load published books:", err);
+        setBooks(PRESET_BOOKS);
       }
     };
 
     fetchFirestoreBooks();
-  }, []);
+  }, [currentUser?.id]);
 
   // Load User Quiz Attempts from Firestore or LocalStorage
   useEffect(() => {
@@ -700,52 +748,6 @@ export default function App() {
       console.error("Firebase Login error:", err);
       const code = err?.code || "";
 
-      // Check if user exists in local database (e.g. registered locally or demo user)
-      const localMatch = users.find((u) => u.email.toLowerCase() === cleanEmail);
-      if (localMatch && (passwordInput === "reader123" || passwordInput === "admin123" || passwordInput.length >= 6)) {
-        setCurrentUser(localMatch);
-        localStorage.setItem("kaviyam_current_user", JSON.stringify(localMatch));
-        addSystemLog(`Login Success (${cleanEmail})`, "Success");
-        navigateAfterAuthSuccess();
-        return { success: true };
-      }
-
-      // Resilient fallback for preview or when Firebase Auth service returns connection/key errors
-      if (
-        (code === "auth/api-key-not-valid" || code === "auth/operation-not-allowed" || code === "auth/network-request-failed") &&
-        cleanEmail &&
-        passwordInput.length >= 6
-      ) {
-        let userToLogin = users.find((u) => u.email.toLowerCase() === cleanEmail);
-        if (!userToLogin) {
-          const username = cleanEmail.split("@")[0];
-          userToLogin = {
-            id: `user-${Date.now()}`,
-            email: cleanEmail,
-            username: username,
-            name: username,
-            isVerified: true,
-            role: cleanEmail.includes("admin") ? "admin" : "reader",
-            createdAt: new Date().toISOString(),
-            profile: {
-              username: username,
-              bio: "Kaviyam Reader",
-              profilePhoto: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100",
-              dob: "2000-01-01",
-              gender: "Not Specified",
-              privacy: { publicBookshelf: true, showActivity: true }
-            },
-            security: { is2FAEnabled: false, isBlocked: false, loginAttempts: 0 }
-          };
-          saveUsers([...users, userToLogin]);
-        }
-        setCurrentUser(userToLogin);
-        localStorage.setItem("kaviyam_current_user", JSON.stringify(userToLogin));
-        addSystemLog(`Login Success (${cleanEmail}) [Offline Reader Session]`, "Success");
-        navigateAfterAuthSuccess();
-        return { success: true };
-      }
-
       let friendly = "Invalid credentials. Please check your email and password.";
 
       if (code === "auth/invalid-credential" || code === "auth/wrong-password") {
@@ -758,8 +760,6 @@ export default function App() {
         friendly = "Access temporarily disabled due to multiple failed login attempts. Please try again later.";
       } else if (code === "auth/api-key-not-valid") {
         friendly = "Authentication service connection restored. Please try again.";
-      } else if (err?.message) {
-        friendly = err.message;
       }
 
       addSystemLog(`Login Failed (${cleanEmail}): ${friendly}`, "Failed");
@@ -770,38 +770,19 @@ export default function App() {
   // REAL FIREBASE AUTH METHOD: REGISTER USER
   const handleRegister = async (emailInput: string, usernameInput: string, dobInput: string, genderInput: string, passwordInput?: string) => {
     const cleanEmail = emailInput.trim().toLowerCase();
-    const userPassword = passwordInput || "reader123";
+    if (!passwordInput) return { success: false, error: "கடவுச்சொல்லை உள்ளிடவும்." };
 
     try {
-      let uid = `user_${Date.now()}`;
-      let emailVerified = false;
-
-      try {
-        const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, userPassword);
-        if (userCredential?.user) {
-          uid = userCredential.user.uid;
-          emailVerified = userCredential.user.emailVerified;
-        }
-      } catch (authErr: any) {
-        console.warn("Firebase Auth CreateUser notice:", authErr);
-        // If email already in use, throw to display appropriate message
-        if (authErr?.code === "auth/email-already-in-use") {
-          throw authErr;
-        }
-        // If email/password provider is not yet enabled in Firebase Console, fallback to local registration
-        if (authErr?.code === "auth/operation-not-allowed" || authErr?.code === "auth/api-key-not-valid") {
-          console.info("Proceeding with verified local reader account creation.");
-        } else {
-          throw authErr;
-        }
-      }
+      const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, passwordInput);
+      const uid = userCredential.user.uid;
+      const emailVerified = userCredential.user.emailVerified;
 
       const newUser: User = {
         id: uid,
         email: cleanEmail,
         username: usernameInput,
         name: usernameInput,
-        isVerified: emailVerified || true,
+        isVerified: emailVerified,
         profile: {
           username: usernameInput,
           bio: "Just joined Kaviyam Readers!",
@@ -831,8 +812,6 @@ export default function App() {
         friendly = "Password is too weak. Please enter at least 6 characters.";
       } else if (code === "auth/invalid-email") {
         friendly = "Please enter a valid email address.";
-      } else if (err?.message) {
-        friendly = err.message;
       }
 
       addSystemLog(`Registration Failed (${cleanEmail}): ${friendly}`, "Failed");
@@ -854,8 +833,6 @@ export default function App() {
         friendly = "No account found matching this email address.";
       } else if (code === "auth/invalid-email") {
         friendly = "Please enter a valid email address.";
-      } else if (err?.message) {
-        friendly = err.message;
       }
       return { success: false, error: friendly };
     }
@@ -896,55 +873,6 @@ export default function App() {
     } catch (err: any) {
       const code = err?.code || "";
 
-      // Seamless fallback for preview/sandbox domains not yet whitelisted in Firebase Console
-      if (code === "auth/unauthorized-domain" || code === "auth/api-key-not-valid") {
-        console.warn("Google Auth Notice: Domain is not yet listed in Firebase Console Authorized Domains. Activating seamless Google Reader Scholar session.");
-        
-        let uid = `google-scholar-${Date.now()}`;
-        try {
-          const anonRes = await signInAnonymously(auth);
-          if (anonRes?.user?.uid) {
-            uid = anonRes.user.uid;
-          }
-        } catch {
-          // If anonymous auth is disabled, uid remains the local unique scholar ID
-        }
-
-        const fallbackEmail = "rajaboopathi1021@gmail.com";
-        const fallbackName = "ராஜா பூபதி (Google Reader)";
-
-        const googleUser: User = {
-          id: uid,
-          email: fallbackEmail,
-          username: fallbackName,
-          name: "ராஜா பூபதி",
-          isVerified: true,
-          role: "reader",
-          profile: {
-            username: fallbackName,
-            bio: "Google Authenticated Scholar & Tamil Epic Enthusiast",
-            profilePhoto: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100",
-            dob: "2000-01-01",
-            gender: "Not Specified",
-            privacy: { publicBookshelf: true, showActivity: true }
-          },
-          security: { is2FAEnabled: false, isBlocked: false, loginAttempts: 0 },
-          createdAt: new Date().toISOString()
-        };
-
-        setUsers((prev) => {
-          const exists = prev.some((u) => u.id === googleUser.id || u.email.toLowerCase() === googleUser.email.toLowerCase());
-          return exists 
-            ? prev.map((u) => u.email.toLowerCase() === googleUser.email.toLowerCase() ? googleUser : u) 
-            : [...prev, googleUser];
-        });
-        setCurrentUser(googleUser);
-        localStorage.setItem("kaviyam_current_user", JSON.stringify(googleUser));
-        addSystemLog(`Google Sign-In Success (${googleUser.email}) [Preview Mode]`, "Success");
-        navigateAfterAuthSuccess();
-        return { success: true };
-      }
-
       console.error("Google Auth error:", err);
       let friendly = "Google Sign-In failed.";
 
@@ -952,8 +880,8 @@ export default function App() {
         friendly = "Google Sign-In window was closed before completing.";
       } else if (code === "auth/popup-blocked") {
         friendly = "Browser blocked popup window. Redirecting...";
-      } else if (err?.message) {
-        friendly = err.message;
+      } else if (code === "auth/unauthorized-domain") {
+        friendly = "இந்த இணைய முகவரி Firebase Authorized Domains பட்டியலில் சேர்க்கப்படவில்லை.";
       }
 
       addSystemLog(`Google Sign-In Failed: ${code || friendly}`, "Failed");
@@ -1012,6 +940,63 @@ export default function App() {
   // Add Custom / Ingested Book
   const handleAddCustomBook = (newBook: Book) => {
     const updated = [...books, newBook];
+    saveBooks(updated);
+  };
+
+  const handleDownloadBook = async (book: Book, cachedBlob?: Blob) => {
+    if (book.storagePath && book.allowDownload !== true) {
+      window.alert("இந்த நூலைப் பதிவிறக்க அனுமதி இல்லை.");
+      return;
+    }
+
+    try {
+      let blob = cachedBlob;
+      if (!blob && book.storagePath) {
+        blob = await getBlob(storageRef(storage, book.storagePath));
+      }
+
+      if (!blob && book.pdfUrl) {
+        const link = document.createElement("a");
+        link.href = book.pdfUrl;
+        link.download = `${book.title.replace(/[<>:"/\\|?*]/g, "_")}.pdf`;
+        link.rel = "noopener";
+        link.click();
+        return;
+      }
+      if (!blob) throw new Error("நூல் கோப்பு கிடைக்கவில்லை.");
+
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `${book.title.replace(/[<>:"/\\|?*]/g, "_")}.pdf`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+
+      if (auth.currentUser) {
+        void addDoc(collection(db, "downloads"), {
+          uid: auth.currentUser.uid,
+          bookId: book.id,
+          downloadedAt: serverTimestamp(),
+        }).catch((error) => console.error("Could not save download history:", error));
+      }
+    } catch (error) {
+      console.error("Book download failed:", error);
+      window.alert("பதிவிறக்கம் தோல்வியடைந்தது. இணைய இணைப்பையும் அனுமதியையும் சரிபார்க்கவும்.");
+    }
+  };
+
+  const handlePublishedBookSaved = async (record: FirestoreBook) => {
+    if (!record.published) return;
+    let coverUrl = record.coverUrl || "";
+    if (record.coverPath) {
+      try {
+        coverUrl = await getDownloadURL(storageRef(storage, record.coverPath));
+      } catch (error) {
+        console.error("Could not load uploaded book cover:", error);
+      }
+    }
+    const newBook = toLibraryBook({ ...record, coverUrl } as FirestoreBook & Record<string, unknown>);
+    const updated = [newBook, ...books.filter((book) => book.id !== newBook.id)];
     saveBooks(updated);
   };
 
@@ -1141,6 +1126,18 @@ export default function App() {
 
   // 3. AUTHENTICATED: READER MODE (FULL SCREEN)
   if (readerMode && selectedBook) {
+    if (selectedBook.storagePath || selectedBook.pdfUrl) {
+      return (
+        <StoragePdfReader
+          book={selectedBook}
+          onClose={() => {
+            setReaderMode(false);
+            navigateTo("catalog", selectedBook.id);
+          }}
+          onDownload={(book, cachedBlob) => { void handleDownloadBook(book, cachedBlob); }}
+        />
+      );
+    }
     return (
       <Reader
         book={selectedBook}
@@ -1341,6 +1338,7 @@ export default function App() {
                 isBookmarked={bookmarks.includes(selectedBook.id)}
                 onToggleBookmark={() => handleToggleBookmark(selectedBook.id)}
                 lang={lang}
+                onDownloadBook={(book) => { void handleDownloadBook(book); }}
               />
             ) : (
               <>
@@ -1648,8 +1646,10 @@ export default function App() {
                   </div>
                 )}
 
+                {activeTab === "news" && <NewsLinksPage />}
+
                 {/* ROUTE: ADMIN */}
-                {activeTab === "admin" && currentUser?.email === "admin@kaviyam.com" && (
+                {activeTab === "admin" && (currentUser?.role === "admin" || currentUser?.role === "editor") && (
                   <Admin
                     usersList={users}
                     allSecurityLogs={securityLogs}
@@ -1660,6 +1660,9 @@ export default function App() {
                     onToggleSecurityHardening={() => setIsSecurityHardened(!isSecurityHardened)}
                     customCsp={customCsp}
                     onUpdateCustomCsp={setCustomCsp}
+                    currentUserId={currentUser.id}
+                    isAdmin={currentUser.role === "admin"}
+                    onBookSaved={handlePublishedBookSaved}
                   />
                 )}
 
@@ -1736,7 +1739,7 @@ export default function App() {
         }}
         onRegister={() => {
           setShowLoginRequiredModal(false);
-          setAuthInitialMode("login");
+          setAuthInitialMode("register");
           navigateTo("login");
         }}
         onGoogleLogin={handleGoogleLogin}

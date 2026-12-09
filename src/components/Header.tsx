@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Search, Globe, LogOut, User as UserIcon, Mail, Menu, X, Sparkles, BookOpen, Brain, Trophy, Home, Compass } from "lucide-react";
+import { Search, Globe, LogOut, User as UserIcon, Mail, Menu, X, Sparkles, BookOpen, Brain, Trophy, Home, Compass, Newspaper } from "lucide-react";
 import { User } from "../types";
 import { Language } from "../utils/i18n";
 import KaviyamBrandLogo from "./KaviyamBrandLogo";
+import NotificationCenter from "./NotificationCenter";
+import { auth } from "../firebase";
 
 interface HeaderProps {
   activeTab: string;
@@ -55,6 +57,7 @@ export default function Header({
   const quickNavItems = [
     { id: "home", labelEn: "Home", labelTa: "முகப்பு", icon: Home },
     { id: "tamil-library", labelEn: "Library", labelTa: "நூலகம்", icon: BookOpen },
+    { id: "news", labelEn: "News", labelTa: "செய்திகள்", icon: Newspaper },
     { id: "quizzes", labelEn: "Quizzes", labelTa: "வினாடி வினா", icon: Brain },
     { id: "word-finder", labelEn: "Word Finder", labelTa: "சொல் வேட்டை", icon: Sparkles },
   ];
@@ -108,6 +111,9 @@ export default function Header({
 
         {/* Right Actions: Search (Mobile), Language, Mailbox, User Auth */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {currentUser && currentUser.id !== "guest-user-session" && auth.currentUser?.uid === currentUser.id && (
+            <NotificationCenter uid={currentUser.id} />
+          )}
           
           {/* Mobile Search Icon Button */}
           <button

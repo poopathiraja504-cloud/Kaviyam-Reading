@@ -1,0 +1,70 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return signedIn()
+        ? firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role
+        : "none";
+    }
+
+    function isAdmin() {
+      return signedIn() && userRole() == "admin";
+    }
+
+    function isEditor() {
+      return signedIn() && userRole() in ["editor", "admin"];
+    }
+
+    function publishedBook(bookId) {
+      return firestore.exists(/databases/(default)/documents/books/$(bookId))
+        && firestore.get(/databases/(default)/documents/books/$(bookId)).data.published == true;
+    }
+
+    match /covers/{bookId}/{fileName} {
+      allow read: if publishedBook(bookId) || isEditor();
+      allow create, update: if isAdmin()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches("image/(jpeg|png|webp)");
+      allow delete: if isAdmin();
+    }
+
+    match /books/{bookId}/{fileName} {
+      allow read: if publishedBook(bookId)
+        && (
+          firestore.get(/databases/(default)/documents/books/$(bookId)).data.allowOnlineReading == true
+          || firestore.get(/databases/(default)/documents/books/$(bookId)).data.allowDownload == true
+        )
+        || isEditor();
+      allow create, update: if isAdmin()
+        && request.resource.size < 100 * 1024 * 1024
+        && request.resource.contentType in ["application/pdf", "application/epub+zip"];
+      allow delete: if isAdmin();
+    }
+
+    match /avatars/{uid}/{fileName} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches("image/(jpeg|png|webp)");
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /news/{newsId}/{fileName} {
+      allow read: if (firestore.exists(/databases/(default)/documents/newsLinks/$(newsId))
+          && firestore.get(/databases/(default)/documents/newsLinks/$(newsId)).data.published == true)
+        || isEditor();
+      allow create, update: if isAdmin()
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches("image/(jpeg|png|webp)");
+      allow delete: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

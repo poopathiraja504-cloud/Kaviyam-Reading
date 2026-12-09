@@ -172,7 +172,7 @@ export default function Sidebar({
     }));
   };
 
-  const isAdmin = currentUser?.email === "admin@kaviyam.com";
+  const isAdmin = currentUser?.role === "admin" || currentUser?.role === "editor";
 
   // Streamlined Minimal Navigation Structure according to exact specifications
   const sidebarGroups: SidebarGroup[] = [
@@ -644,7 +644,7 @@ export default function Sidebar({
                   return (
                     <div className="flex flex-col mt-0.5 space-y-0.5">
                       <span className="text-[9px] font-semibold text-[#8C6D3D] uppercase tracking-wide leading-none">
-                        {currentUser.email === "admin@kaviyam.com" ? "Administrator" : "Kaviyam Reader"}
+                        {isAdmin ? "Administrator" : "Kaviyam Reader"}
                       </span>
                       <span className="text-[9px] font-bold text-[#5C121E] leading-none">
                         Lvl {lvlInfo.currentLevel} – {lang === "ta" ? lvlInfo.levelNameTa : lvlInfo.levelNameEn}

@@ -1,5 +1,9 @@
 import React, { useState } from "react";
 import { HelpCircle, ChevronDown, ChevronUp, BookOpen, Bookmark, Sparkles, Volume2, Globe, UserCheck, ShieldCheck, Mail, Send } from "lucide-react";
+import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { auth, db } from "../firebase";
+import TurnstileChallenge from "./TurnstileChallenge";
+import { verifyTurnstileToken } from "../services/turnstileService";
 
 export default function Feedback() {
   const [activeCategory, setActiveCategory] = useState<string>("all");
@@ -10,6 +14,10 @@ export default function Feedback() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const faqItems = [
     {
@@ -59,12 +67,42 @@ export default function Feedback() {
     }
   ];
 
-  const handleContactSubmit = (e: React.FormEvent) => {
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
-    setName("");
-    setEmail("");
-    setMessage("");
+    if (!auth.currentUser) {
+      setErrorMessage("பின்னூட்டம் அனுப்ப உள்நுழையவும்.");
+      return;
+    }
+    if (!captchaToken) {
+      setErrorMessage("தொடர்வதற்கு பாதுகாப்புச் சரிபார்ப்பை முடிக்கவும்.");
+      return;
+    }
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      await verifyTurnstileToken(captchaToken, "feedback_submit");
+      await addDoc(collection(db, "feedback"), {
+        uid: auth.currentUser.uid,
+        name: name.trim(),
+        email: email.trim(),
+        message: message.trim(),
+        createdAt: serverTimestamp(),
+        status: "new",
+      });
+      setSubmitted(true);
+      setName("");
+      setEmail("");
+      setMessage("");
+      setCaptchaToken(null);
+      setCaptchaResetKey((key) => key + 1);
+    } catch (error) {
+      console.error("Feedback submission failed:", error);
+      setCaptchaToken(null);
+      setCaptchaResetKey((key) => key + 1);
+      setErrorMessage("அனுப்ப முடியவில்லை. மீண்டும் முயற்சிக்கவும்.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -132,6 +170,14 @@ export default function Feedback() {
           </div>
         ) : (
           <form onSubmit={handleContactSubmit} className="space-y-4">
+            {!auth.currentUser && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                பின்னூட்டம் அனுப்ப முதலில் உள்நுழையவும்.
+              </p>
+            )}
+            {errorMessage && (
+              <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700" role="alert">{errorMessage}</p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-stone-700 mb-1">Your Name</label>
@@ -169,12 +215,18 @@ export default function Feedback() {
               />
             </div>
 
+            <TurnstileChallenge
+              action="feedback_submit"
+              resetKey={captchaResetKey}
+              onToken={setCaptchaToken}
+            />
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-xl bg-[#3B0B12] text-[#D4AF37] font-bold text-xs shadow-md hover:brightness-110 flex items-center gap-2"
+              disabled={submitting || !captchaToken || !auth.currentUser || !import.meta.env.VITE_TURNSTILE_SITE_KEY}
+              className="px-6 py-2.5 rounded-xl bg-[#3B0B12] text-[#D4AF37] font-bold text-xs shadow-md hover:brightness-110 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="w-4 h-4" />
-              <span>Submit Query</span>
+              <span>{submitting ? "அனுப்புகிறது..." : "Submit Query"}</span>
             </button>
           </form>
         )}

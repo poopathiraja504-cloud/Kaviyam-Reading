@@ -87,6 +87,9 @@ export interface Book {
   price?: number | string;
   isbn?: string;
   downloadUrl?: string;
+  storagePath?: string;
+  allowDownload?: boolean;
+  allowReadOnline?: boolean;
 }
 
 export interface SecurityLog {

@@ -7,7 +7,7 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const app = express();
+export const app = express();
 const PORT = 3000;
 
 app.use(express.json());
@@ -462,6 +462,8 @@ async function initServer() {
   });
 }
 
-initServer().catch((err) => {
-  console.error("Failed to start server:", err);
-});
+if (process.env.NETLIFY !== "true") {
+  initServer().catch((err) => {
+    console.error("Failed to start server:", err);
+  });
+}

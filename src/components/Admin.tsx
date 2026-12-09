@@ -2,6 +2,9 @@ import { User, SecurityLog, Book, Quiz } from "../types";
 import { Users, Shield, ShieldAlert, BarChart2, Ban, CheckCircle, Search, Trash2, Key, History, Lock, Unlock, Eye, HelpCircle, Brain, Plus, Edit, Check, X } from "lucide-react";
 import React, { useState } from "react";
 import { RECOMMENDED_META_TAGS } from "../utils/securityHeaders";
+import AdminBookUpload from "./AdminBookUpload";
+import type { FirestoreBook } from "../types/firestore";
+import AdminNotifications from "./AdminNotifications";
 
 interface AdminProps {
   usersList: User[];
@@ -16,6 +19,9 @@ interface AdminProps {
   onToggleSecurityHardening?: () => void;
   customCsp?: string;
   onUpdateCustomCsp?: (newCsp: string) => void;
+  currentUserId?: string;
+  isAdmin?: boolean;
+  onBookSaved?: (book: FirestoreBook) => void;
 }
 
 export default function Admin({
@@ -31,9 +37,12 @@ export default function Admin({
   onToggleSecurityHardening,
   customCsp = "",
   onUpdateCustomCsp,
+  currentUserId,
+  isAdmin = false,
+  onBookSaved,
 }: AdminProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"users" | "analytics" | "logs" | "quizzes">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "analytics" | "logs" | "quizzes" | "content" | "notifications">("users");
 
 
   const filteredUsers = usersList.filter(
@@ -102,8 +111,33 @@ export default function Admin({
           >
             Quiz Management ({quizzesList.length})
           </button>
+          {isAdmin && (
+            <button
+              onClick={() => setActiveTab("content")}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                activeTab === "content" ? "bg-white text-stone-800 shadow-sm" : "text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              உள்ளடக்கம் சேர்க்க
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => setActiveTab("notifications")}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                activeTab === "notifications" ? "bg-white text-stone-800 shadow-sm" : "text-stone-500 hover:text-stone-800"
+              }`}
+            >
+              அறிவிப்பு
+            </button>
+          )}
         </div>
       </div>
+
+      {activeTab === "content" && isAdmin && currentUserId && (
+        <AdminBookUpload uid={currentUserId} onSaved={(book) => onBookSaved?.(book)} />
+      )}
+      {activeTab === "notifications" && isAdmin && <AdminNotifications />}
 
       {activeTab === "users" && (
         <div className="space-y-4">
