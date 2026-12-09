@@ -485,82 +485,98 @@ export default function App() {
 
   // Listen to Firebase Auth state change (REAL FIREBASE AUTH)
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        const uid = firebaseUser.uid;
-        const userEmail = firebaseUser.email || (firebaseUser.phoneNumber ? `${firebaseUser.phoneNumber.replace(/[^0-9]/g, "")}@phone.kaviyam.com` : `user-${uid.substring(0, 6)}@kaviyam.com`);
-        const fallbackName = firebaseUser.displayName || (firebaseUser.email ? firebaseUser.email.split("@")[0] : (firebaseUser.phoneNumber ? `Reader ${firebaseUser.phoneNumber}` : `Reader ${uid.substring(0, 6)}`));
-        let firestoreRole = "reader";
-        try {
-          const profileSnapshot = await getDoc(doc(db, "users", uid));
-          const roleValue = profileSnapshot.data()?.role;
-          if (roleValue === "user" || roleValue === "editor" || roleValue === "admin") {
-            firestoreRole = roleValue;
-          }
-        } catch (error) {
-          console.error("Could not load the signed-in user profile:", error);
-        }
-
-        let foundUser = users.find((u) => u.id === uid || u.email.toLowerCase() === userEmail.toLowerCase());
-
-        if (foundUser) {
-          const updatedUser: User = {
-            ...foundUser,
-            id: uid,
-            email: userEmail,
-            isVerified: firebaseUser.emailVerified,
-            role: firestoreRole,
-            profile: {
-              ...foundUser.profile,
-              phoneNumber: firebaseUser.phoneNumber || foundUser.profile?.phoneNumber || ""
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+        void (async () => {
+          if (firebaseUser) {
+            const uid = firebaseUser.uid;
+            const userEmail = firebaseUser.email || (firebaseUser.phoneNumber ? `${firebaseUser.phoneNumber.replace(/[^0-9]/g, "")}@phone.kaviyam.com` : `user-${uid.substring(0, 6)}@kaviyam.com`);
+            const fallbackName = firebaseUser.displayName || (firebaseUser.email ? firebaseUser.email.split("@")[0] : (firebaseUser.phoneNumber ? `Reader ${firebaseUser.phoneNumber}` : `Reader ${uid.substring(0, 6)}`));
+            let firestoreRole = "reader";
+            try {
+              const profileSnapshot = await getDoc(doc(db, "users", uid));
+              const roleValue = profileSnapshot.data()?.role;
+              if (roleValue === "user" || roleValue === "editor" || roleValue === "admin") {
+                firestoreRole = roleValue;
+              }
+            } catch (error) {
+              console.error("Could not load the signed-in user profile:", error);
             }
-          };
-          setCurrentUser(updatedUser);
-          localStorage.setItem("kaviyam_current_user", JSON.stringify(updatedUser));
-        } else {
-          const newUser: User = {
-            id: uid,
-            email: userEmail,
-            username: fallbackName,
-            isVerified: firebaseUser.emailVerified,
-            role: firestoreRole,
-            profile: {
-              username: fallbackName,
-              bio: "Kaviyam Reader authenticated via Firebase Auth",
-              profilePhoto: firebaseUser.photoURL || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100",
-              phoneNumber: firebaseUser.phoneNumber || "",
-              dob: "2000-01-01",
-              gender: "Not Specified",
-              privacy: { publicBookshelf: true, showActivity: true }
-            },
-            security: { is2FAEnabled: false, isBlocked: false, loginAttempts: 0 },
-            createdAt: new Date().toISOString()
-          };
-          setUsers((prev) => [...prev, newUser]);
-          setCurrentUser(newUser);
-          localStorage.setItem("kaviyam_current_user", JSON.stringify(newUser));
-        }
-      } else {
-        // Only guest sessions may be restored from local storage; authenticated identities must come from Firebase.
-        const cached = localStorage.getItem("kaviyam_current_user");
-        if (cached) {
-          try {
-            const parsed = JSON.parse(cached);
-            if (parsed?.id === "guest-user-session") {
-              setCurrentUser(parsed);
+
+            const foundUser = users.find((user) => user.id === uid || user.email.toLowerCase() === userEmail.toLowerCase());
+            if (foundUser) {
+              const updatedUser: User = {
+                ...foundUser,
+                id: uid,
+                email: userEmail,
+                isVerified: firebaseUser.emailVerified,
+                role: firestoreRole,
+                profile: {
+                  ...foundUser.profile,
+                  phoneNumber: firebaseUser.phoneNumber || foundUser.profile?.phoneNumber || "",
+                },
+              };
+              setCurrentUser(updatedUser);
+              localStorage.setItem("kaviyam_current_user", JSON.stringify(updatedUser));
+            } else {
+              const newUser: User = {
+                id: uid,
+                email: userEmail,
+                username: fallbackName,
+                isVerified: firebaseUser.emailVerified,
+                role: firestoreRole,
+                profile: {
+                  username: fallbackName,
+                  bio: "Kaviyam Reader authenticated via Firebase Auth",
+                  profilePhoto: firebaseUser.photoURL || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=100",
+                  phoneNumber: firebaseUser.phoneNumber || "",
+                  dob: "2000-01-01",
+                  gender: "Not Specified",
+                  privacy: { publicBookshelf: true, showActivity: true },
+                },
+                security: { is2FAEnabled: false, isBlocked: false, loginAttempts: 0 },
+                createdAt: new Date().toISOString(),
+              };
+              setUsers((previous) => [...previous, newUser]);
+              setCurrentUser(newUser);
+              localStorage.setItem("kaviyam_current_user", JSON.stringify(newUser));
+            }
+          } else {
+            const cached = localStorage.getItem("kaviyam_current_user");
+            if (cached) {
+              try {
+                const parsed = JSON.parse(cached);
+                if (parsed?.id === "guest-user-session") {
+                  setCurrentUser(parsed);
+                } else {
+                  setCurrentUser(null);
+                  localStorage.removeItem("kaviyam_current_user");
+                }
+              } catch (error) {
+                console.error("Could not restore the guest session:", error);
+                setCurrentUser(null);
+              }
             } else {
               setCurrentUser(null);
-              localStorage.removeItem("kaviyam_current_user");
             }
-          } catch {
-            setCurrentUser(null);
           }
-        } else {
+          setIsAuthInitializing(false);
+        })().catch((error: unknown) => {
+          console.error("Firebase Auth state handling failed:", error);
           setCurrentUser(null);
-        }
-      }
+          setIsAuthInitializing(false);
+        });
+      }, (error) => {
+        console.error("Firebase Auth state listener failed:", error);
+        setCurrentUser(null);
+        setIsAuthInitializing(false);
+      });
+    } catch (error) {
+      console.error("Could not initialize Firebase Auth listener:", error);
+      setCurrentUser(null);
       setIsAuthInitializing(false);
-    });
+    }
 
     const timer = setTimeout(() => setIsAuthInitializing(false), 500);
     return () => {

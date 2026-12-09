@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Turnstile } from "@marsidev/react-turnstile";
 import type { TurnstileAction } from "../services/turnstileService";
 
@@ -10,6 +11,7 @@ interface TurnstileChallengeProps {
 
 export default function TurnstileChallenge({ action, resetKey, onToken, lang = "ta" }: TurnstileChallengeProps) {
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
+  const [widgetError, setWidgetError] = useState(false);
 
   if (!siteKey) {
     return (
@@ -27,11 +29,30 @@ export default function TurnstileChallenge({ action, resetKey, onToken, lang = "
         key={`${action}-${resetKey}`}
         siteKey={siteKey}
         options={{ action, theme: "light", size: "flexible" }}
-        onSuccess={(token) => onToken(token)}
-        onExpire={() => onToken(null)}
-        onError={() => onToken(null)}
-        onUnsupported={() => onToken(null)}
+        onSuccess={(token) => {
+          setWidgetError(false);
+          onToken(token);
+        }}
+        onExpire={() => {
+          setWidgetError(true);
+          onToken(null);
+        }}
+        onError={() => {
+          setWidgetError(true);
+          onToken(null);
+        }}
+        onUnsupported={() => {
+          setWidgetError(true);
+          onToken(null);
+        }}
       />
+      {widgetError && (
+        <p className="mt-2 text-xs text-red-700" role="alert">
+          {lang === "ta"
+            ? "பாதுகாப்புச் சரிபார்ப்பு கிடைக்கவில்லை. பக்கத்தை மீண்டும் ஏற்றி முயற்சிக்கவும்."
+            : "Security verification is unavailable. Reload the page and try again."}
+        </p>
+      )}
     </div>
   );
 }

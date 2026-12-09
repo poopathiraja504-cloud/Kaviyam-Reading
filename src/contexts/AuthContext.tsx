@@ -20,37 +20,71 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<FirestoreUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => onAuthStateChanged(auth, async (user) => {
-    setFirebaseUser(user);
-    if (!user) {
+  useEffect(() => {
+    let active = true;
+    let profileRequest = 0;
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = onAuthStateChanged(auth, (user) => {
+        const requestId = ++profileRequest;
+        setFirebaseUser(user);
+        if (!user) {
+          setProfile(null);
+          setLoading(false);
+          return;
+        }
+
+        setLoading(true);
+        const loadProfile = async () => {
+          try {
+            const userRef = doc(db, "users", user.uid);
+            const snapshot = await getDoc(userRef);
+            let profile: FirestoreUser;
+            if (snapshot.exists()) {
+              profile = snapshot.data() as FirestoreUser;
+            } else {
+              profile = {
+                displayName: user.displayName || user.email?.split("@")[0] || "Reader",
+                email: user.email || "",
+                photoURL: user.photoURL || undefined,
+                role: "user",
+                preferredLanguage: "ta",
+                preferredTheme: "light",
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+              await setDoc(userRef, profile);
+            }
+            if (active && requestId === profileRequest) setProfile(profile);
+          } catch (error) {
+            console.error("Could not load the signed-in user profile:", error);
+            if (active && requestId === profileRequest) setProfile(null);
+          } finally {
+            if (active && requestId === profileRequest) setLoading(false);
+          }
+        };
+        void loadProfile();
+      }, (error) => {
+        console.error("Firebase Auth state listener failed:", error);
+        if (active) {
+          setFirebaseUser(null);
+          setProfile(null);
+          setLoading(false);
+        }
+      });
+    } catch (error) {
+      console.error("Could not initialize Firebase Auth listener:", error);
+      setFirebaseUser(null);
       setProfile(null);
       setLoading(false);
-      return;
     }
 
-    const userRef = doc(db, "users", user.uid);
-    try {
-      const snapshot = await getDoc(userRef);
-      if (snapshot.exists()) {
-        setProfile(snapshot.data() as FirestoreUser);
-      } else {
-        const newProfile: FirestoreUser = {
-          displayName: user.displayName || user.email?.split("@")[0] || "Reader",
-          email: user.email || "",
-          photoURL: user.photoURL || undefined,
-          role: "user",
-          preferredLanguage: "ta",
-          preferredTheme: "light",
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        await setDoc(userRef, newProfile);
-        setProfile(newProfile);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }), []);
+    return () => {
+      active = false;
+      profileRequest += 1;
+      unsubscribe();
+    };
+  }, []);
 
   const role = profile?.role || "user";
   return (

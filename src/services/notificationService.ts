@@ -41,8 +41,13 @@ export interface UserNotification {
 }
 
 async function supportedMessaging() {
-  if (typeof window === "undefined" || !(await isSupported())) return null;
-  return getMessaging(getApp());
+  try {
+    if (typeof window === "undefined" || !(await isSupported())) return null;
+    return getMessaging(getApp());
+  } catch (error) {
+    console.error("Firebase Messaging is unavailable:", error);
+    return null;
+  }
 }
 
 async function hashToken(token: string) {

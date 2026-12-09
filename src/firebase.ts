@@ -1,6 +1,5 @@
 export { app, auth, db, storage, firebaseConfig } from "./config/firebase";
-import { doc, getDocFromServer } from "firebase/firestore";
-import { auth, db } from "./config/firebase";
+import { auth } from "./config/firebase";
 
 export enum OperationType {
   CREATE = "create",
@@ -36,5 +35,3 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   console.error("Firestore Error:", JSON.stringify(errInfo));
   throw error instanceof Error ? error : new Error(String(error));
 }
-
-void getDocFromServer(doc(db, "test", "connection")).catch(() => undefined);

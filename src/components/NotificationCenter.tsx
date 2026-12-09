@@ -19,14 +19,18 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  useEffect(() => listenToNotifications(
-    uid,
-    setNotifications,
-    (error) => {
-      console.error("Could not load notifications:", error);
+  useEffect(() => {
+    try {
+      return listenToNotifications(uid, setNotifications, (error) => {
+        console.error("Could not load notifications:", error);
+        setMessage("அறிவிப்புகளை ஏற்ற முடியவில்லை.");
+      });
+    } catch (error) {
+      console.error("Could not start notification listener:", error);
       setMessage("அறிவிப்புகளை ஏற்ற முடியவில்லை.");
-    },
-  ), [uid]);
+      return undefined;
+    }
+  }, [uid]);
 
   useEffect(() => {
     let unsubscribe: (() => void) | null = null;
@@ -45,6 +49,15 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
 
   const unreadCount = notifications.filter((notification) => !notification.read).length;
 
+  const runNotificationAction = async (action: () => Promise<void>) => {
+    try {
+      await action();
+    } catch (error) {
+      console.error("Could not update notification:", error);
+      setMessage("அறிவிப்பை மாற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.");
+    }
+  };
+
   const enablePush = async () => {
     setBusy(true);
     setMessage(null);
@@ -52,6 +65,7 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
       await enablePushNotifications(uid);
       setMessage("புதிய அறிவிப்புகள் இயக்கப்பட்டன.");
     } catch (error) {
+      console.error("Could not enable push notifications:", error);
       setMessage(error instanceof Error ? error.message : "அறிவிப்புகளை இயக்க முடியவில்லை.");
     } finally {
       setBusy(false);
@@ -91,7 +105,7 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
                 <div className="flex items-start gap-2">
                   <a
                     href={notification.url || "#"}
-                    onClick={() => { if (!notification.read) void markNotificationRead(notification.id); }}
+                    onClick={() => { if (!notification.read) void runNotificationAction(() => markNotificationRead(notification.id)); }}
                     className="min-w-0 flex-1"
                   >
                     <h3 className="text-sm font-bold text-stone-800">{notification.title}</h3>
@@ -99,11 +113,11 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
                   </a>
                   <div className="flex shrink-0 gap-1">
                     {!notification.read && (
-                      <button type="button" title="படித்ததாகக் குறி" onClick={() => void markNotificationRead(notification.id)} className="rounded-md p-1 text-emerald-700 hover:bg-emerald-50">
+                      <button type="button" title="படித்ததாகக் குறி" onClick={() => void runNotificationAction(() => markNotificationRead(notification.id))} className="rounded-md p-1 text-emerald-700 hover:bg-emerald-50">
                         <Check className="h-4 w-4" />
                       </button>
                     )}
-                    <button type="button" title="அகற்று" onClick={() => void clearNotification(notification.id)} className="rounded-md p-1 text-stone-400 hover:bg-red-50 hover:text-red-600">
+                    <button type="button" title="அகற்று" onClick={() => void runNotificationAction(() => clearNotification(notification.id))} className="rounded-md p-1 text-stone-400 hover:bg-red-50 hover:text-red-600">
                       <X className="h-4 w-4" />
                     </button>
                   </div>

@@ -15,6 +15,8 @@ Client build configuration:
 - `VITE_FIREBASE_VAPID_KEY`
 - `VITE_TURNSTILE_SITE_KEY`
 
+Vite embeds `VITE_` values during the build; they are not fetched dynamically by the deployed browser. Set them for the Production context (and Deploy Preview when needed), then trigger a new deploy. If required Firebase values are absent from the build, the app shows a configuration notice instead of failing during startup.
+
 Server-only configuration:
 
 - `TURNSTILE_SECRET_KEY`
