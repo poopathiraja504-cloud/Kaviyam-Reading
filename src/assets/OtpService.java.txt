@@ -1,0 +1,78 @@
+import java.security.SecureRandom;
+import java.util.Properties;
+import javax.mail.Authenticator;
+import javax.mail.Message;
+import javax.mail.MessagingException;
+import javax.mail.PasswordAuthentication;
+import javax.mail.Session;
+import javax.mail.Transport;
+import javax.mail.internet.InternetAddress;
+import javax.mail.internet.MimeMessage;
+import com.twilio.Twilio;
+import com.twilio.type.PhoneNumber;
+
+public class OtpService {
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    public static String generateOTP() {
+        return Integer.toString(SECURE_RANDOM.nextInt(900000) + 100000);
+    }
+
+    public static void sendEmailOTP(String recipientEmail, String otp) {
+        String smtpHost = requireEnvironmentVariable("SMTP_HOST");
+        String smtpPort = environmentVariableOrDefault("SMTP_PORT", "587");
+        String senderEmail = requireEnvironmentVariable("SMTP_USER");
+        String senderPassword = requireEnvironmentVariable("SMTP_PASSWORD");
+
+        Properties properties = new Properties();
+        properties.put("mail.smtp.auth", "true");
+        properties.put("mail.smtp.starttls.enable", "true");
+        properties.put("mail.smtp.starttls.required", "true");
+        properties.put("mail.smtp.host", smtpHost);
+        properties.put("mail.smtp.port", smtpPort);
+
+        Session session = Session.getInstance(properties, new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                return new PasswordAuthentication(senderEmail, senderPassword);
+            }
+        });
+
+        try {
+            Message message = new MimeMessage(session);
+            message.setFrom(new InternetAddress(senderEmail));
+            message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(recipientEmail));
+            message.setSubject("Your Kaviyam Reading verification code");
+            message.setText("Your verification code is: " + otp);
+            Transport.send(message);
+        } catch (MessagingException error) {
+            throw new IllegalStateException("Email OTP delivery failed.", error);
+        }
+    }
+
+    public static void sendMobileOTP(String recipientMobile, String otp) {
+        Twilio.init(
+            requireEnvironmentVariable("TWILIO_ACCOUNT_SID"),
+            requireEnvironmentVariable("TWILIO_AUTH_TOKEN")
+        );
+
+        com.twilio.rest.api.v2010.account.Message.creator(
+            new PhoneNumber(recipientMobile),
+            new PhoneNumber(requireEnvironmentVariable("TWILIO_SENDER_NUMBER")),
+            "Your Kaviyam Reading verification code is: " + otp
+        ).create();
+    }
+
+    private static String requireEnvironmentVariable(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.trim().isEmpty()) {
+            throw new IllegalStateException("Required server environment variable is missing: " + name);
+        }
+        return value.trim();
+    }
+
+    private static String environmentVariableOrDefault(String name, String fallback) {
+        String value = System.getenv(name);
+        return value == null || value.trim().isEmpty() ? fallback : value.trim();
+    }
+}
