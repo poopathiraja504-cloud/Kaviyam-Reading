@@ -62,8 +62,7 @@ export default async (request) => {
   try {
     const { auth, db, messaging } = getAdminServices();
     const decoded = await auth.verifyIdToken(idToken);
-    const caller = await db.collection("users").doc(decoded.uid).get();
-    if (!caller.exists || caller.data()?.role !== "admin") {
+    if (decoded.admin !== true) {
       return Response.json({ error: "Administrator access required." }, { status: 403 });
     }
 
@@ -90,10 +89,13 @@ export default async (request) => {
       }
 
       const tokenDocs = await user.ref.collection("fcmTokens").get();
-      tokenDocs.forEach((tokenDoc) => {
-        const token = tokenDoc.data()?.token;
-        if (typeof token === "string" && token) tokens.push({ token, ref: tokenDoc.ref });
-      });
+      const pushPreference = await user.ref.collection("notificationPreferences").doc("push").get();
+      if (pushPreference.data()?.enabled === true) {
+        tokenDocs.forEach((tokenDoc) => {
+          const token = tokenDoc.data()?.token;
+          if (typeof token === "string" && token) tokens.push({ token, ref: tokenDoc.ref });
+        });
+      }
     }
     if (pendingWrites) await batch.commit();
 

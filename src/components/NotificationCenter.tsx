@@ -2,10 +2,13 @@ import { useEffect, useState } from "react";
 import { Bell, Check, X } from "lucide-react";
 import {
   clearNotification,
+  disablePushNotifications,
   enablePushNotifications,
+  getPushNotificationsEnabled,
   listenForForegroundMessages,
   listenToNotifications,
   markNotificationRead,
+  refreshPushTokenIfEnabled,
   type UserNotification,
 } from "../services/notificationService";
 
@@ -17,7 +20,19 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getPushNotificationsEnabled(uid)
+      .then((enabled) => {
+        if (active) setPushEnabled(enabled);
+        if (enabled) return refreshPushTokenIfEnabled(uid);
+      })
+      .catch((error: unknown) => console.error("Could not load or refresh push settings:", error));
+    return () => { active = false; };
+  }, [uid]);
 
   useEffect(() => {
     try {
@@ -63,10 +78,26 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
     setMessage(null);
     try {
       await enablePushNotifications(uid);
+      setPushEnabled(true);
       setMessage("புதிய அறிவிப்புகள் இயக்கப்பட்டன.");
     } catch (error) {
       console.error("Could not enable push notifications:", error);
       setMessage(error instanceof Error ? error.message : "அறிவிப்புகளை இயக்க முடியவில்லை.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disablePush = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await disablePushNotifications(uid);
+      setPushEnabled(false);
+      setMessage("இந்தச் சாதனத்தில் push அறிவிப்புகள் நிறுத்தப்பட்டன.");
+    } catch (error) {
+      console.error("Could not disable push notifications:", error);
+      setMessage(error instanceof Error ? error.message : "அறிவிப்புகளை நிறுத்த முடியவில்லை.");
     } finally {
       setBusy(false);
     }
@@ -127,9 +158,16 @@ export default function NotificationCenter({ uid }: NotificationCenterProps) {
           </div>
           {message && <p className="px-4 py-2 text-xs text-stone-600" role="status">{message}</p>}
           <footer className="border-t border-stone-100 p-3">
-            <button type="button" disabled={busy} onClick={() => void enablePush()} className="w-full rounded-xl bg-[#3B0B12] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
-              {busy ? "இயக்கப்படுகிறது..." : "புதிய அறிவிப்புகளை இயக்கு"}
-            </button>
+            <div className="space-y-2">
+              <button type="button" disabled={busy} onClick={() => void enablePush()} className="w-full rounded-xl bg-[#3B0B12] px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+                {busy ? "இயக்கப்படுகிறது..." : pushEnabled ? "அறிவிப்புகள் இயக்கப்பட்டுள்ளன" : "புதிய அறிவிப்புகளை இயக்கு"}
+              </button>
+              {pushEnabled && (
+                <button type="button" disabled={busy} onClick={() => void disablePush()} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs font-semibold text-stone-700 disabled:opacity-50">
+                  இந்தச் சாதனத்தில் push அறிவிப்புகளை நிறுத்து
+                </button>
+              )}
+            </div>
           </footer>
         </section>
       )}

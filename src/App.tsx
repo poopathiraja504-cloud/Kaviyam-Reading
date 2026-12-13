@@ -15,6 +15,7 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  getIdTokenResult,
   sendPasswordResetEmail,
   UserCredential
 } from "firebase/auth";
@@ -42,6 +43,7 @@ import Profile from "./components/Profile";
 import Settings from "./components/Settings";
 import EmailInbox from "./components/EmailInbox";
 import Admin from "./components/Admin";
+import AdminRoute from "./components/AdminRoute";
 import Feedback from "./components/Feedback";
 import LocalDatabase from "./components/LocalDatabase";
 import CinematicIntro from "./components/CinematicIntro";
@@ -131,7 +133,7 @@ function tabToPath(tab: string, bookId?: string | null, quizId?: string | null):
     case "localdb": return "/local-db";
     case "help": return "/help";
     case "settings": return "/settings";
-    case "admin": return "/admin";
+    case "admin": return "/admin/dashboard";
     default: return `/${tab}`;
   }
 }
@@ -163,7 +165,7 @@ function pathToTab(pathname: string): { tab: string; bookId?: string; quizId?: s
   if (clean === "/local-db" || clean === "/localdb") return { tab: "localdb" };
   if (clean === "/help" || clean === "/faq") return { tab: "help" };
   if (clean === "/settings") return { tab: "settings" };
-  if (clean === "/admin") return { tab: "admin" };
+  if (clean === "/admin" || clean.startsWith("/admin/")) return { tab: "admin" };
   if (clean.startsWith("/book/")) return { tab: "catalog", bookId: clean.replace("/book/", "") };
   if (clean.startsWith("/reader/")) return { tab: "catalog", bookId: clean.replace("/reader/", "") };
   
@@ -323,8 +325,15 @@ export default function App() {
 
   // Current Auth User
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    const cached = localStorage.getItem("kaviyam_current_user");
-    return cached ? JSON.parse(cached) : null;
+    try {
+      const cached = localStorage.getItem("kaviyam_current_user");
+      if (!cached) return null;
+      const parsed = JSON.parse(cached) as User;
+      return parsed.id === "guest-user-session" ? parsed : { ...parsed, role: "user" };
+    } catch (error) {
+      console.error("Could not restore the cached user profile:", error);
+      return null;
+    }
   });
 
   // Navigation State
@@ -361,6 +370,8 @@ export default function App() {
   // Data State
   const [books, setBooks] = useState<Book[]>([]);
   const [users, setUsers] = useState<User[]>(INITIAL_USERS);
+  const usersRef = useRef(users);
+  usersRef.current = users;
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [securityLogs, setSecurityLogs] = useState<SecurityLog[]>([]);
   const [emails, setEmails] = useState<SimulatedEmail[]>([]);
@@ -425,7 +436,7 @@ export default function App() {
   };
 
   // Post-Auth Redirect Helper
-  const navigateAfterAuthSuccess = () => {
+  const navigateAfterAuthSuccess = (isAdmin = false) => {
     const pendingQuizId = localStorage.getItem("pendingQuizId") || localStorage.getItem("kaviyam_pending_quiz_id");
     const pendingWordFinderId = localStorage.getItem("pendingWordFinderId") || localStorage.getItem("kaviyam_pending_word_finder_id");
     const pendingRoute = localStorage.getItem("pendingQuizRoute") || localStorage.getItem("kaviyam_pending_quiz_route");
@@ -437,6 +448,11 @@ export default function App() {
     localStorage.removeItem("kaviyam_pending_word_finder_id");
     localStorage.removeItem("pendingQuizRoute");
     localStorage.removeItem("kaviyam_pending_quiz_route");
+
+    if (isAdmin) {
+      navigateTo("admin");
+      return;
+    }
 
     if (pendingQuizId) {
       setSelectedQuizId(pendingQuizId);
@@ -473,7 +489,7 @@ export default function App() {
       .then((result) => {
         if (result?.user) {
           addSystemLog(`Google Sign-In Redirect Success (${result.user.email || result.user.uid})`, "Success");
-          navigateAfterAuthSuccess();
+          return getIdTokenResult(result.user, true).then((token) => navigateAfterAuthSuccess(token.claims.admin === true));
         }
       })
       .catch((err) => {
@@ -490,28 +506,20 @@ export default function App() {
       unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
         void (async () => {
           if (firebaseUser) {
+            const tokenResult = await getIdTokenResult(firebaseUser, true);
+            const verifiedRole = tokenResult.claims.admin === true ? "admin" : "user";
             const uid = firebaseUser.uid;
             const userEmail = firebaseUser.email || (firebaseUser.phoneNumber ? `${firebaseUser.phoneNumber.replace(/[^0-9]/g, "")}@phone.kaviyam.com` : `user-${uid.substring(0, 6)}@kaviyam.com`);
             const fallbackName = firebaseUser.displayName || (firebaseUser.email ? firebaseUser.email.split("@")[0] : (firebaseUser.phoneNumber ? `Reader ${firebaseUser.phoneNumber}` : `Reader ${uid.substring(0, 6)}`));
-            let firestoreRole = "reader";
-            try {
-              const profileSnapshot = await getDoc(doc(db, "users", uid));
-              const roleValue = profileSnapshot.data()?.role;
-              if (roleValue === "user" || roleValue === "editor" || roleValue === "admin") {
-                firestoreRole = roleValue;
-              }
-            } catch (error) {
-              console.error("Could not load the signed-in user profile:", error);
-            }
 
-            const foundUser = users.find((user) => user.id === uid || user.email.toLowerCase() === userEmail.toLowerCase());
+            const foundUser = usersRef.current.find((user) => user.id === uid || user.email.toLowerCase() === userEmail.toLowerCase());
             if (foundUser) {
               const updatedUser: User = {
                 ...foundUser,
                 id: uid,
                 email: userEmail,
                 isVerified: firebaseUser.emailVerified,
-                role: firestoreRole,
+                role: verifiedRole,
                 profile: {
                   ...foundUser.profile,
                   phoneNumber: firebaseUser.phoneNumber || foundUser.profile?.phoneNumber || "",
@@ -525,7 +533,7 @@ export default function App() {
                 email: userEmail,
                 username: fallbackName,
                 isVerified: firebaseUser.emailVerified,
-                role: firestoreRole,
+                role: verifiedRole,
                 profile: {
                   username: fallbackName,
                   bio: "Kaviyam Reader authenticated via Firebase Auth",
@@ -578,12 +586,10 @@ export default function App() {
       setIsAuthInitializing(false);
     }
 
-    const timer = setTimeout(() => setIsAuthInitializing(false), 500);
     return () => {
       unsubscribe();
-      clearTimeout(timer);
     };
-  }, [users]);
+  }, []);
 
   // Route & Auth Boundary enforcement
   useEffect(() => {
@@ -757,8 +763,9 @@ export default function App() {
     const cleanEmail = emailInput.trim().toLowerCase();
     try {
       const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, passwordInput);
+      const token = await getIdTokenResult(userCredential.user, true);
       addSystemLog(`Firebase Login Success (${cleanEmail})`, "Success");
-      navigateAfterAuthSuccess();
+      navigateAfterAuthSuccess(token.claims.admin === true);
       return { success: true };
     } catch (err: any) {
       console.error("Firebase Login error:", err);
@@ -881,8 +888,9 @@ export default function App() {
       }
 
       if (result?.user) {
+        const token = await getIdTokenResult(result.user, true);
         addSystemLog(`Google Sign-In Success (${result.user.email || result.user.uid})`, "Success");
-        navigateAfterAuthSuccess();
+        navigateAfterAuthSuccess(token.claims.admin === true);
         return { success: true };
       }
       return { success: true };
@@ -911,15 +919,18 @@ export default function App() {
   const handleLogout = async () => {
     try {
       await signOut(auth);
-    } catch (_) {}
+    } catch (error) {
+      console.error("Firebase sign-out failed:", error);
+      return;
+    }
     setCurrentUser(null);
     localStorage.removeItem("kaviyam_current_user");
     setSelectedBookIdState(null);
     setReaderMode(false);
     setQuizPlaying(false);
     setSelectedQuizId(null);
-    window.history.replaceState({}, "", "/home");
-    setActiveTabState("home");
+    window.history.replaceState({}, "", "/login");
+    setActiveTabState("login");
     addSystemLog("User Logged Out", "Success");
   };
 
@@ -1665,21 +1676,23 @@ export default function App() {
                 {activeTab === "news" && <NewsLinksPage />}
 
                 {/* ROUTE: ADMIN */}
-                {activeTab === "admin" && (currentUser?.role === "admin" || currentUser?.role === "editor") && (
-                  <Admin
-                    usersList={users}
-                    allSecurityLogs={securityLogs}
-                    booksList={books}
-                    onBlockUser={() => {}}
-                    onDeleteUser={() => {}}
-                    isSecurityHardened={isSecurityHardened}
-                    onToggleSecurityHardening={() => setIsSecurityHardened(!isSecurityHardened)}
-                    customCsp={customCsp}
-                    onUpdateCustomCsp={setCustomCsp}
-                    currentUserId={currentUser.id}
-                    isAdmin={currentUser.role === "admin"}
-                    onBookSaved={handlePublishedBookSaved}
-                  />
+                {activeTab === "admin" && (
+                  <AdminRoute>
+                    <Admin
+                      usersList={users}
+                      allSecurityLogs={securityLogs}
+                      booksList={books}
+                      onBlockUser={() => {}}
+                      onDeleteUser={() => {}}
+                      isSecurityHardened={isSecurityHardened}
+                      onToggleSecurityHardening={() => setIsSecurityHardened(!isSecurityHardened)}
+                      customCsp={customCsp}
+                      onUpdateCustomCsp={setCustomCsp}
+                      currentUserId={currentUser?.id}
+                      isAdmin={currentUser?.role === "admin"}
+                      onBookSaved={handlePublishedBookSaved}
+                    />
+                  </AdminRoute>
                 )}
 
                 {/* ROUTE: WORD FINDER (/word-finder) */}

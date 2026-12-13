@@ -5,18 +5,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function userRole() {
-      return signedIn()
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
-        : "none";
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
     }
 
     function isEditor() {
-      return signedIn() && userRole() in ["editor", "admin"];
-    }
-
-    function isAdmin() {
-      return signedIn() && userRole() == "admin";
+      return isAdmin();
     }
 
     match /users/{uid} {

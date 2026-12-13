@@ -1,5 +1,5 @@
 import React, { createContext, useEffect, useState } from "react";
-import { onAuthStateChanged, type User } from "firebase/auth";
+import { getIdTokenResult, onAuthStateChanged, type User } from "firebase/auth";
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import { auth, db } from "../config/firebase";
 import type { FirestoreUser, UserRole } from "../types/firestore";
@@ -18,6 +18,7 @@ export const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<FirestoreUser | null>(null);
+  const [role, setRole] = useState<UserRole>("user");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setFirebaseUser(user);
         if (!user) {
           setProfile(null);
+          setRole("user");
           setLoading(false);
           return;
         }
@@ -37,6 +39,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setLoading(true);
         const loadProfile = async () => {
           try {
+            const token = await getIdTokenResult(user, true);
+            setRole(token.claims.admin === true ? "admin" : "user");
             const userRef = doc(db, "users", user.uid);
             const snapshot = await getDoc(userRef);
             let profile: FirestoreUser;
@@ -57,7 +61,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
             if (active && requestId === profileRequest) setProfile(profile);
           } catch (error) {
-            console.error("Could not load the signed-in user profile:", error);
+            console.error("Could not verify the signed-in user or load their profile:", error);
+            if (active && requestId === profileRequest) setRole("user");
             if (active && requestId === profileRequest) setProfile(null);
           } finally {
             if (active && requestId === profileRequest) setLoading(false);
@@ -69,6 +74,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (active) {
           setFirebaseUser(null);
           setProfile(null);
+          setRole("user");
           setLoading(false);
         }
       });
@@ -76,6 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.error("Could not initialize Firebase Auth listener:", error);
       setFirebaseUser(null);
       setProfile(null);
+      setRole("user");
       setLoading(false);
     }
 
@@ -86,7 +93,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const role = profile?.role || "user";
   return (
     <AuthContext.Provider value={{
       firebaseUser,

@@ -1,5 +1,6 @@
 import { getApp } from "firebase/app";
 import {
+  deleteToken,
   getMessaging,
   getToken,
   isSupported,
@@ -10,6 +11,8 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -55,7 +58,19 @@ async function hashToken(token: string) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function enablePushNotifications(uid: string) {
+function getDeviceId() {
+  const storageKey = "kaviyam_fcm_device_id";
+  const existing = localStorage.getItem(storageKey);
+  if (existing) return existing;
+  const deviceId = crypto.randomUUID();
+  localStorage.setItem(storageKey, deviceId);
+  return deviceId;
+}
+
+async function registerPushDevice(uid: string, requestPermission: boolean, enablePreference: boolean) {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    throw new Error("Please sign in again to manage notification settings.");
+  }
   if (!("Notification" in window) || !("serviceWorker" in navigator)) {
     throw new Error("இந்த உலாவியில் அறிவிப்பு வசதி இல்லை.");
   }
@@ -65,7 +80,7 @@ export async function enablePushNotifications(uid: string) {
   const messaging = await supportedMessaging();
   if (!messaging) throw new Error("இந்த உலாவியில் Firebase அறிவிப்புகள் ஆதரிக்கப்படவில்லை.");
 
-  const permission = Notification.permission === "default"
+  const permission = requestPermission && Notification.permission === "default"
     ? await Notification.requestPermission()
     : Notification.permission;
   if (permission !== "granted") throw new Error("அறிவிப்புகளுக்கான அனுமதி வழங்கப்படவில்லை.");
@@ -74,12 +89,61 @@ export async function enablePushNotifications(uid: string) {
   const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
   if (!token) throw new Error("அறிவிப்பு பதிவு கிடைக்கவில்லை.");
 
+  const deviceId = getDeviceId();
   const tokenId = await hashToken(token);
+  if (enablePreference) {
+    await setDoc(doc(db, "users", uid, "notificationPreferences", "push"), {
+      enabled: true,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+  }
+  const tokenCollection = collection(db, "users", uid, "fcmTokens");
+  const previousTokens = await getDocs(query(tokenCollection, where("deviceId", "==", deviceId)));
+  await Promise.all(previousTokens.docs
+    .filter((entry) => entry.id !== tokenId)
+    .map((entry) => deleteDoc(entry.ref)));
   await setDoc(doc(db, "users", uid, "fcmTokens", tokenId), {
     token,
+    deviceId,
     updatedAt: serverTimestamp(),
     userAgent: navigator.userAgent.slice(0, 300),
   }, { merge: true });
+}
+
+export async function enablePushNotifications(uid: string) {
+  await registerPushDevice(uid, true, true);
+}
+
+export async function refreshPushTokenIfEnabled(uid: string) {
+  if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
+  const preference = await getDoc(doc(db, "users", uid, "notificationPreferences", "push"));
+  if (preference.data()?.enabled === true) {
+    await registerPushDevice(uid, false, false);
+  }
+}
+
+export async function getPushNotificationsEnabled(uid: string) {
+  const preference = await getDoc(doc(db, "users", uid, "notificationPreferences", "push"));
+  return preference.data()?.enabled === true;
+}
+
+export async function disablePushNotifications(uid: string) {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    throw new Error("Please sign in again to manage notification settings.");
+  }
+  await setDoc(doc(db, "users", uid, "notificationPreferences", "push"), {
+    enabled: false,
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+
+  const deviceId = getDeviceId();
+  const tokens = await getDocs(query(
+    collection(db, "users", uid, "fcmTokens"),
+    where("deviceId", "==", deviceId),
+  ));
+  await Promise.all(tokens.docs.map((entry) => deleteDoc(entry.ref)));
+  const messaging = await supportedMessaging();
+  if (messaging) await deleteToken(messaging);
 }
 
 export function listenToNotifications(

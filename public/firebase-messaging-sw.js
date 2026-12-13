@@ -33,6 +33,8 @@ getMessagingInstance()
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = event.notification.data?.url || "/";
-  event.waitUntil(clients.openWindow(target));
+  const target = new URL(event.notification.data?.url || "/", self.location.origin);
+  if (target.origin === self.location.origin) {
+    event.waitUntil(clients.openWindow(target.toString()));
+  }
 });

@@ -5,18 +5,12 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function userRole() {
-      return signedIn()
-        ? firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role
-        : "none";
-    }
-
     function isAdmin() {
-      return signedIn() && userRole() == "admin";
+      return signedIn() && request.auth.token.admin == true;
     }
 
     function isEditor() {
-      return signedIn() && userRole() in ["editor", "admin"];
+      return isAdmin();
     }
 
     function publishedBook(bookId) {
