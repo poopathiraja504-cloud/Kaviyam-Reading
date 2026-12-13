@@ -61,7 +61,7 @@ export default async (request) => {
 
   try {
     const { auth, db, messaging } = getAdminServices();
-    const decoded = await auth.verifyIdToken(idToken);
+    const decoded = await auth.verifyIdToken(idToken, true);
     if (decoded.admin !== true) {
       return Response.json({ error: "Administrator access required." }, { status: 403 });
     }
@@ -100,7 +100,9 @@ export default async (request) => {
     if (pendingWrites) await batch.commit();
 
     let sentDevices = 0;
-    const publicSiteUrl = Netlify.env.get("URL") || Netlify.env.get("DEPLOY_PRIME_URL");
+    const publicSiteUrl = Netlify.env.get("URL")
+      || Netlify.env.get("DEPLOY_PRIME_URL")
+      || new URL(request.url).origin;
     for (let index = 0; index < tokens.length; index += 500) {
       const group = tokens.slice(index, index + 500);
       const result = await messaging.sendEachForMulticast({
@@ -124,6 +126,15 @@ export default async (request) => {
 
     return Response.json({ success: true, recipients: users.size, sentDevices });
   } catch (error) {
+    if ([
+      "auth/id-token-expired",
+      "auth/id-token-revoked",
+      "auth/invalid-id-token",
+      "auth/argument-error",
+      "auth/user-disabled",
+    ].includes(error?.code)) {
+      return Response.json({ error: "Authentication token expired. Sign in again." }, { status: 401 });
+    }
     console.error("FCM notification delivery failed:", error);
     return Response.json({ error: "Could not publish notification." }, { status: 500 });
   }

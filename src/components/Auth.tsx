@@ -3,7 +3,11 @@ import { User } from "../types";
 import LiquidOTP from "./LiquidOTP";
 import { Language, translations } from "../utils/i18n";
 import TurnstileChallenge from "./TurnstileChallenge";
-import { verifyTurnstileToken, type TurnstileAction } from "../services/turnstileService";
+import {
+  TurnstileVerificationError,
+  verifyTurnstileToken,
+  type TurnstileAction,
+} from "../services/turnstileService";
 import { 
   BookOpen, 
   Mail, 
@@ -110,11 +114,20 @@ export default function Auth({
       await verifyTurnstileToken(turnstileToken, action);
       setTurnstileToken(null);
       setTurnstileResetKey((key) => key + 1);
+      setInfoMsg(currentLang === "ta" ? "பாதுகாப்புச் சரிபார்ப்பு வெற்றிகரமாக முடிந்தது." : "Verification successful.");
       return true;
-    } catch {
+    } catch (reason) {
       setTurnstileToken(null);
       setTurnstileResetKey((key) => key + 1);
-      setErrorMsg(currentLang === "ta" ? "சரிபார்ப்பு தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்." : "Verification failed. Please try again.");
+      const errorText = reason instanceof TurnstileVerificationError
+        ? reason.kind === "network"
+          ? (currentLang === "ta" ? "இணையப் பிழை. உங்கள் இணைப்பைச் சரிபார்க்கவும்." : "Network error. Please check your connection.")
+          : reason.kind === "unavailable"
+            ? (currentLang === "ta" ? "சரிபார்ப்பு சேவை இப்போது கிடைக்கவில்லை. மீண்டும் முயற்சிக்கவும்." : "Verification service is unavailable. Please retry.")
+            : (currentLang === "ta" ? "சரிபார்ப்பு தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்." : "Verification failed. Please try again.")
+        : (currentLang === "ta" ? "சரிபார்ப்பு தோல்வியடைந்தது. மீண்டும் முயற்சிக்கவும்." : "Verification failed. Please try again.");
+      setInfoMsg(null);
+      setErrorMsg(errorText);
       return false;
     } finally {
       setIsVerifyingTurnstile(false);
@@ -129,6 +142,8 @@ export default function Auth({
     setForgotSubmitted(false);
     setErrorMsg(null);
     setInfoMsg(null);
+    setTurnstileToken(null);
+    setTurnstileResetKey((key) => key + 1);
     setViewState("forgot");
   };
 
@@ -139,10 +154,10 @@ export default function Auth({
       setErrorMsg(currentLang === "ta" ? "மின்னஞ்சல் மற்றும் கடவுச்சொல்லை உள்ளிடவும்." : "Please enter your email and password.");
       return;
     }
-    if (!(await verifyChallenge("auth_login"))) return;
-    setLoading(true);
     setErrorMsg(null);
     setInfoMsg(null);
+    if (!(await verifyChallenge("auth_login"))) return;
+    setLoading(true);
 
     const res = await onLogin(loginEmail.trim(), loginPassword, undefined, rememberMe);
     if (!res.success) {
@@ -163,10 +178,11 @@ export default function Auth({
       setErrorMsg(currentLang === "ta" ? "பெயர், சரியான மின்னஞ்சல், குறைந்தது 6 எழுத்துக் கடவுச்சொல் மற்றும் விதிமுறைகள் ஒப்புதல் தேவை." : "Enter your name, a valid email, a password of at least 6 characters, and accept the terms.");
       return;
     }
+    setErrorMsg(null);
+    setInfoMsg(null);
     if (!(await verifyChallenge("auth_register"))) return;
 
     setLoading(true);
-    setErrorMsg(null);
     const result = await onRegister(registerEmail.trim(), registerName.trim(), "", "", registerPassword);
     if (!result.success) {
       setErrorMsg(result.error || (currentLang === "ta" ? "கணக்கை உருவாக்க முடியவில்லை." : "Could not create the account."));
@@ -212,8 +228,10 @@ export default function Auth({
       setErrorMsg(currentLang === "ta" ? "மின்னஞ்சல் முகவரியை உள்ளிடவும்." : "Please enter your registered email address.");
       return;
     }
-    setLoading(true);
     setErrorMsg(null);
+    setInfoMsg(null);
+    if (!(await verifyChallenge("auth_password_reset"))) return;
+    setLoading(true);
     const res = await onForgotPassword(forgotEmail.trim());
     if (res.success) {
       setForgotSubmitted(true);
@@ -484,7 +502,7 @@ export default function Auth({
                     {/* Primary Button: Sign In -> */}
                     <button
                       type="submit"
-                      disabled={loading || isVerifyingTurnstile || !import.meta.env.VITE_TURNSTILE_SITE_KEY}
+                      disabled={loading || isVerifyingTurnstile || !turnstileToken || !import.meta.env.VITE_TURNSTILE_SITE_KEY}
                       id="signin-submit-btn"
                       className="w-full py-3.5 bg-[#3B0B12] hover:bg-[#2A060D] text-white font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-50 mt-2"
                     >
@@ -509,6 +527,7 @@ export default function Auth({
                     {/* Secondary Button: Continue with Google */}
                     <button
                       type="button"
+                      disabled={loading || isVerifyingTurnstile || !turnstileToken || !import.meta.env.VITE_TURNSTILE_SITE_KEY}
                       onClick={async () => {
                         setLoading(true);
                         setErrorMsg(null);
@@ -655,7 +674,8 @@ export default function Auth({
                     onToken={setTurnstileToken}
                     lang={currentLang}
                   />
-                  <button type="submit" disabled={loading || isVerifyingTurnstile || !import.meta.env.VITE_TURNSTILE_SITE_KEY} className="w-full rounded-xl bg-[#3B0B12] py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                  {infoMsg && <p role="status" className="text-xs text-emerald-700">{infoMsg}</p>}
+                  <button type="submit" disabled={loading || isVerifyingTurnstile || !turnstileToken || !import.meta.env.VITE_TURNSTILE_SITE_KEY} className="w-full rounded-xl bg-[#3B0B12] py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
                     {loading || isVerifyingTurnstile ? (currentLang === "ta" ? "சரிபார்க்கிறது..." : "Verifying...") : (currentLang === "ta" ? "கணக்கை உருவாக்கு" : "Create account")}
                   </button>
                 </form>
@@ -708,9 +728,16 @@ export default function Auth({
                       </div>
                     </div>
 
+                    <TurnstileChallenge
+                      action="auth_password_reset"
+                      resetKey={turnstileResetKey}
+                      onToken={setTurnstileToken}
+                      lang={currentLang}
+                    />
+                    {infoMsg && <p role="status" className="text-xs text-emerald-700">{infoMsg}</p>}
                     <button
                       type="submit"
-                      disabled={loading}
+                      disabled={loading || isVerifyingTurnstile || !turnstileToken || !import.meta.env.VITE_TURNSTILE_SITE_KEY}
                       id="forgot-submit-btn"
                       className="w-full py-3 bg-[#3B0B12] hover:bg-[#2A060D] text-white font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm cursor-pointer"
                     >
@@ -727,7 +754,13 @@ export default function Auth({
                 <div className="pt-2 text-center">
                   <button
                     type="button"
-                    onClick={() => { setViewState("standard"); setErrorMsg(null); }}
+                    onClick={() => {
+                      setViewState("standard");
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                      setTurnstileToken(null);
+                      setTurnstileResetKey((key) => key + 1);
+                    }}
                     className="text-xs font-semibold text-stone-600 hover:text-[#3B0B12] inline-flex items-center gap-1 cursor-pointer"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />

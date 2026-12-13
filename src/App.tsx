@@ -44,6 +44,7 @@ import Settings from "./components/Settings";
 import EmailInbox from "./components/EmailInbox";
 import Admin from "./components/Admin";
 import AdminRoute from "./components/AdminRoute";
+import AdminWorkspace from "./components/AdminWorkspace";
 import Feedback from "./components/Feedback";
 import LocalDatabase from "./components/LocalDatabase";
 import CinematicIntro from "./components/CinematicIntro";
@@ -52,6 +53,7 @@ import SidebarPages from "./components/SidebarPages";
 import LevelsSystem from "./components/LevelsSystem";
 import { awardXp } from "./services/levelService";
 import { getPublishedBooks } from "./services/bookService";
+import { getPublishedNovelChapters } from "./services/adminService";
 import type { FirestoreBook } from "./types/firestore";
 
 // Quiz Components & Auth Gates
@@ -280,7 +282,7 @@ const FEATURE_NAMES: Record<string, { en: string; ta: string }> = {
 function toLibraryBook(record: FirestoreBook & Record<string, unknown>): Book {
   const title = record.titleTamil || (typeof record.title === "string" ? record.title : "");
   const content = record.contentTamil || "";
-  const legacyChapters = Array.isArray(record.chapters) ? record.chapters as Book["chapters"] : [];
+  const savedChapters = Array.isArray(record.chapters) ? record.chapters as Book["chapters"] : [];
   return {
     id: record.id,
     title,
@@ -289,7 +291,7 @@ function toLibraryBook(record: FirestoreBook & Record<string, unknown>): Book {
     description: record.descriptionTamil || (typeof record.description === "string" ? record.description : ""),
     coverUrl: record.coverUrl || "",
     genre: record.contentType || "book",
-    chapters: content ? [{ chapterTitle: title, content }] : legacyChapters,
+    chapters: savedChapters.length ? savedChapters : content ? [{ chapterTitle: title, content }] : [],
     rating: typeof record.rating === "number" ? record.rating : 0,
     ratingCount: typeof record.ratingCount === "number" ? record.ratingCount : 0,
     reviews: Array.isArray(record.reviews) ? record.reviews as Book["reviews"] : [],
@@ -666,7 +668,19 @@ export default function App() {
                 console.error(`Could not load cover for book ${book.id}:`, error);
               }
             }
-            return toLibraryBook({ ...book, coverUrl } as FirestoreBook & Record<string, unknown>);
+            const chapters = book.contentType === "novel" && book.allowOnlineReading
+              ? await getPublishedNovelChapters(book.id)
+              : [];
+            return toLibraryBook({
+              ...book,
+              coverUrl,
+              ...(book.contentType === "novel" ? { chapters: chapters.map((chapter) => ({
+                id: chapter.id,
+                chapterNumber: chapter.chapterNumber,
+                chapterTitle: chapter.titleTamil,
+                content: chapter.content,
+              })) } : {}),
+            } as FirestoreBook & Record<string, unknown>);
           }));
           setBooks(loadedBooks);
           localStorage.setItem("kaviyam_books", JSON.stringify(loadedBooks));
@@ -1013,7 +1027,10 @@ export default function App() {
   };
 
   const handlePublishedBookSaved = async (record: FirestoreBook) => {
-    if (!record.published) return;
+    if (!record.published) {
+      await saveBooks(books.filter((book) => book.id !== record.id));
+      return;
+    }
     let coverUrl = record.coverUrl || "";
     if (record.coverPath) {
       try {
@@ -1022,9 +1039,25 @@ export default function App() {
         console.error("Could not load uploaded book cover:", error);
       }
     }
-    const newBook = toLibraryBook({ ...record, coverUrl } as FirestoreBook & Record<string, unknown>);
+    const chapters = record.contentType === "novel" && record.allowOnlineReading
+      ? await getPublishedNovelChapters(record.id)
+      : [];
+    const newBook = toLibraryBook({
+      ...record,
+      coverUrl,
+      ...(record.contentType === "novel" ? { chapters: chapters.map((chapter) => ({
+        id: chapter.id,
+        chapterNumber: chapter.chapterNumber,
+        chapterTitle: chapter.titleTamil,
+        content: chapter.content,
+      })) } : {}),
+    } as FirestoreBook & Record<string, unknown>);
     const updated = [newBook, ...books.filter((book) => book.id !== newBook.id)];
     saveBooks(updated);
+  };
+
+  const handleManagedBookDeleted = (bookId: string) => {
+    void saveBooks(books.filter((book) => book.id !== bookId));
   };
 
   // Submit Quiz Attempt to Firestore or LocalStorage
@@ -1678,19 +1711,26 @@ export default function App() {
                 {/* ROUTE: ADMIN */}
                 {activeTab === "admin" && (
                   <AdminRoute>
-                    <Admin
-                      usersList={users}
-                      allSecurityLogs={securityLogs}
-                      booksList={books}
-                      onBlockUser={() => {}}
-                      onDeleteUser={() => {}}
-                      isSecurityHardened={isSecurityHardened}
-                      onToggleSecurityHardening={() => setIsSecurityHardened(!isSecurityHardened)}
-                      customCsp={customCsp}
-                      onUpdateCustomCsp={setCustomCsp}
-                      currentUserId={currentUser?.id}
-                      isAdmin={currentUser?.role === "admin"}
+                    <AdminWorkspace
+                      uid={auth.currentUser?.uid || ""}
                       onBookSaved={handlePublishedBookSaved}
+                      onBookDeleted={handleManagedBookDeleted}
+                      legacyTools={(
+                        <Admin
+                          usersList={users}
+                          allSecurityLogs={securityLogs}
+                          booksList={books}
+                          onBlockUser={() => {}}
+                          onDeleteUser={() => {}}
+                          isSecurityHardened={isSecurityHardened}
+                          onToggleSecurityHardening={() => setIsSecurityHardened(!isSecurityHardened)}
+                          customCsp={customCsp}
+                          onUpdateCustomCsp={setCustomCsp}
+                          currentUserId={currentUser?.id}
+                          isAdmin={currentUser?.role === "admin"}
+                          onBookSaved={handlePublishedBookSaved}
+                        />
+                      )}
                     />
                   </AdminRoute>
                 )}

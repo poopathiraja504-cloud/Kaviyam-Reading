@@ -27,6 +27,7 @@ export interface FirestoreBook {
   categoryIds: string[];
   tags: string[];
   publisher?: string;
+  publicationDate?: string;
   publicationYear?: number;
   language: "ta" | "en";
   pageCount?: number;

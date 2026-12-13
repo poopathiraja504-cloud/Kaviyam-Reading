@@ -20,7 +20,8 @@ Vite embeds `VITE_` values during the build; they are not fetched dynamically by
 Server-only configuration:
 
 - `TURNSTILE_SECRET_KEY`
-- `FIREBASE_SERVICE_ACCOUNT_JSON` (service-account JSON string used only by the trusted notification sender)
+- `TURNSTILE_ALLOWED_HOSTNAMES` (optional comma-separated exact hostnames configured on the Turnstile widget)
+- `FIREBASE_SERVICE_ACCOUNT_JSON` (service-account JSON string used only by trusted admin-user and notification functions)
 - `GEMINI_API_KEY` (if existing server AI features are enabled)
 
 Never set the Turnstile secret or service-account JSON as a `VITE_` value. Do not commit `.env.local` or service-account files.
@@ -44,4 +45,4 @@ Production deployments can be triggered from the connected Git repository or wit
 
 ## Notifications
 
-The app registers browser FCM tokens under the signed-in user's `users/{uid}/fcmTokens` collection. The Netlify notification function sends only after verifying a Firebase ID token and checking the caller's Firestore `admin` role. Configure `FIREBASE_SERVICE_ACCOUNT_JSON` in Netlify to enable sending; without it, notification sending fails closed while in-app notification reading remains available.
+The app registers browser FCM tokens under the signed-in user's `users/{uid}/fcmTokens` collection. The Netlify notification function sends only after verifying a Firebase ID token (including revocation status) and checking its `admin: true` custom claim. Configure `FIREBASE_SERVICE_ACCOUNT_JSON` in Netlify to enable the trusted admin functions; without it, they fail closed.

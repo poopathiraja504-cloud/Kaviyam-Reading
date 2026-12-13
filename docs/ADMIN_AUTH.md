@@ -22,18 +22,21 @@ The script requires an existing, enabled, verified account; it preserves other e
 
 ## Authorization
 
-- `AdminRoute` checks the authenticated Firebase user and refreshed custom claim before rendering the existing admin panel.
+- `AdminRoute` checks the authenticated Firebase user and refreshed custom claim before rendering `AdminWorkspace` or any protected data.
+- The workspace exposes `/admin/dashboard`, `/admin/books`, `/admin/novels`, `/admin/chapters`, `/admin/users`, `/admin/notifications`, `/admin/reviews`, and `/admin/settings`. `/admin` redirects to the dashboard. Existing legacy tools remain behind the same guard at `/admin/tools`.
 - Firestore and Storage rules authorize privileged operations only when `request.auth.token.admin == true`.
-- The Netlify notification endpoint verifies the Firebase ID token and its `admin` claim. No Firestore role field is consulted.
-- Admin content writes remain subject to Firestore/Storage rules, including file type and size constraints.
+- The Netlify user-list and notification endpoints verify the Firebase ID token, check revocation, and require its `admin` claim. No Firestore role field or email comparison is used for authorization.
+- Admin content writes remain subject to Firestore/Storage rules, including file type and size constraints. Chapter numbers are unique per novel and chapter visibility requires both a published chapter and a published novel that allows online reading.
 
 Deploy rules with:
 
 ```powershell
 firebase use kaviyam-reading-b3e8e
-firebase deploy --only firestore:rules,storage
+firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 
 ## Verification
 
 Run the provisioning script and confirm its output says the claim is assigned or already present. The signed-in admin's browser receives a refreshed ID token before routing. Verify normal users receive no `admin` claim, direct `/admin/dashboard` access renders the access-denied state, Firestore/Storage admin writes fail for normal users, and the notification endpoint returns HTTP 403 for a valid non-admin ID token.
+
+The admin panel also uses Firestore composite indexes declared in `firestore.indexes.json`. Deploy those indexes before relying on dashboard, review-moderation, or chapter queries. Use the Firebase Emulator Suite with a supported Java runtime to validate rules before deployment; never use permissive production rules as a workaround.

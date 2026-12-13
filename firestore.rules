@@ -18,6 +18,7 @@ service cloud.firestore {
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.role == "user";
       allow update: if isAdmin()
+        && request.resource.data.role == resource.data.role
         || (signedIn() && request.auth.uid == uid
           && request.resource.data.role == resource.data.role
           && request.resource.data.email == resource.data.email);
@@ -96,7 +97,7 @@ service cloud.firestore {
     }
 
     match /notifications/{notificationId} {
-      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
       allow create: if isEditor() && request.resource.data.userId is string
         && request.resource.data.title is string
         && request.resource.data.body is string
@@ -108,7 +109,96 @@ service cloud.firestore {
     }
 
     match /readingProgress/{uid}/books/{bookId} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update, delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /chapters/{chapterId} {
+      function parentNovelExists(novelId) {
+        return exists(/databases/$(database)/documents/books/$(novelId))
+          && get(/databases/$(database)/documents/books/$(novelId)).data.contentType == "novel";
+      }
+
+      function canReadParentNovel(novelId) {
+        return parentNovelExists(novelId)
+          && get(/databases/$(database)/documents/books/$(novelId)).data.published == true
+          && get(/databases/$(database)/documents/books/$(novelId)).data.allowOnlineReading == true
+          && (
+            get(/databases/$(database)/documents/books/$(novelId)).data.accessLevel == "public"
+            || (signedIn()
+              && get(/databases/$(database)/documents/books/$(novelId)).data.accessLevel == "signed_in")
+          );
+      }
+
+      function validChapter(data) {
+        return data.novelId is string
+          && data.chapterNumber is int
+          && data.chapterNumber > 0
+          && data.titleTamil is string
+          && data.titleTamil.size() > 0
+          && data.titleTamil.size() <= 200
+          && data.titleEnglish is string
+          && data.titleEnglish.size() <= 200
+          && data.content is string
+          && data.content.size() > 0
+          && data.content.size() <= 900000
+          && data.published is bool
+          && data.createdBy is string;
+      }
+
+      allow read: if isAdmin()
+        || (resource.data.published == true && canReadParentNovel(resource.data.novelId));
+      allow create: if isAdmin()
+        && validChapter(request.resource.data)
+        && parentNovelExists(request.resource.data.novelId)
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin()
+        && validChapter(request.resource.data)
+        && request.resource.data.novelId == resource.data.novelId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && parentNovelExists(request.resource.data.novelId);
+      allow delete: if isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.userId == request.auth.uid)
+        || resource.data.moderationStatus == "approved";
+      allow create: if signedIn()
+        && reviewId == request.resource.data.contentType + "_" + request.resource.data.contentId + "_" + request.auth.uid
+        && request.resource.data.contentType in ["book", "novel", "poem"]
+        && request.resource.data.contentId is string
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userName is string
+        && request.resource.data.userName.size() <= 120
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 2000
+        && request.resource.data.moderationStatus == "pending"
+        && request.resource.data.keys().hasOnly([
+          "contentType", "contentId", "userId", "userName", "userPhoto",
+          "rating", "comment", "moderationStatus", "createdAt", "updatedAt"
+        ]);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["moderationStatus", "updatedAt"])
+        && request.resource.data.moderationStatus in ["approved", "rejected"]
+        || (signedIn()
+          && request.auth.uid == resource.data.userId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.contentId == resource.data.contentId
+          && request.resource.data.contentType == resource.data.contentType
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(["rating", "comment", "moderationStatus", "updatedAt"])
+          && request.resource.data.moderationStatus == "pending"
+          && request.resource.data.rating is int
+          && request.resource.data.rating >= 1
+          && request.resource.data.rating <= 5
+          && request.resource.data.comment is string
+          && request.resource.data.comment.size() <= 2000);
+      allow delete: if isAdmin();
     }
 
     match /downloads/{downloadId} {
