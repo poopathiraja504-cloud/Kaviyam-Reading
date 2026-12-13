@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { Database, Server, HardDrive, Trash2, Loader2, Sparkles, AlertCircle, CheckCircle, FileCode, Copy } from "lucide-react";
 import OTP_SERVICE_JAVA_CODE from "../assets/OtpService.java.txt?raw";
-import OTP_GATEWAY_HTML_CODE from "../../otp-gateway.html?raw";
+import OTP_GATEWAY_HTML_CODE from "../assets/otp-gateway-preview.html?raw";
 
 interface RecordObj {
   id: number;
