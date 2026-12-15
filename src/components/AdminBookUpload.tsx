@@ -37,6 +37,8 @@ export default function AdminBookUpload({ uid, onSaved }: AdminBookUploadProps) 
   const [licenseType, setLicenseType] = useState<FirestoreBook["licenseType"]>("public_domain");
   const [licenseUrl, setLicenseUrl] = useState("");
   const [allowDownload, setAllowDownload] = useState(false);
+  const [isPaid, setIsPaid] = useState(false);
+  const [price, setPrice] = useState<10 | 20 | 30 | 50>(10);
   const [allowOnlineReading, setAllowOnlineReading] = useState(true);
   const [published, setPublished] = useState(false);
   const [cover, setCover] = useState<File | null>(null);
@@ -68,6 +70,10 @@ export default function AdminBookUpload({ uid, onSaved }: AdminBookUploadProps) 
     }
     if (!isNewsLink && allowDownload && !document) {
       setError("பதிவிறக்க அனுமதிக்க கோப்பு அவசியம்.");
+      return;
+    }
+    if (isPaid && contentTamil.trim()) {
+      setError("கட்டண நூலின் முழு உள்ளடக்கத்தை Firestore-இல் சேமிக்க வேண்டாம்; PDF கோப்பாகப் பதிவேற்றவும்.");
       return;
     }
     if (!sourceName.trim() || !sourceUrl.trim() || !licenseUrl.trim()) {
@@ -143,6 +149,8 @@ export default function AdminBookUpload({ uid, onSaved }: AdminBookUploadProps) 
           copyrightStatus: licenseType === "public_domain" ? "public_domain" : licenseType === "cc" ? "cc" : licenseType === "licensed" ? "licensed" : "cleared",
           allowOnlineReading,
           allowDownload,
+          isPaid,
+          ...(isPaid ? { price } : {}),
           accessLevel: "public",
           featured: false,
           published,
@@ -185,6 +193,7 @@ export default function AdminBookUpload({ uid, onSaved }: AdminBookUploadProps) 
       setSourceUrl("");
       setLicenseUrl("");
       setAllowDownload(false);
+      setIsPaid(false);
       setCover(null);
       setDocument(null);
     } catch (reason) {
@@ -281,6 +290,15 @@ export default function AdminBookUpload({ uid, onSaved }: AdminBookUploadProps) 
       <div className="flex flex-wrap gap-4 text-xs text-stone-700">
         <label className="flex items-center gap-2"><input type="checkbox" checked={allowOnlineReading} onChange={(event) => setAllowOnlineReading(event.target.checked)} /> ஆன்லைனில் வாசிக்க அனுமதி</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={allowDownload} disabled={isNewsLink} onChange={(event) => setAllowDownload(event.target.checked)} /> பதிவிறக்க அனுமதி</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={isPaid} disabled={isNewsLink} onChange={(event) => setIsPaid(event.target.checked)} /> கட்டண நூல்</label>
+        {isPaid && (
+          <label className="flex items-center gap-2">
+            விலை
+            <select value={price} onChange={(event) => setPrice(Number(event.target.value) as 10 | 20 | 30 | 50)} className="rounded-lg border border-stone-300 bg-white px-2 py-1">
+              {[10, 20, 30, 50].map((amount) => <option key={amount} value={amount}>₹{amount}</option>)}
+            </select>
+          </label>
+        )}
         <label className="flex items-center gap-2"><input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} /> உடனே வெளியிடு</label>
       </div>
 

@@ -6,7 +6,7 @@ import {
 } from "firebase/auth";
 import { auth } from "../firebase";
 
-const RECAPTCHA_CONTAINER_ID = "kaviyam-recaptcha-container";
+const RECAPTCHA_CONTAINER_ID = "recaptcha-container";
 
 // Singleton reference to the active RecaptchaVerifier
 let activeVerifier: RecaptchaVerifier | null = null;
@@ -166,4 +166,31 @@ export const verifyPhoneOtp = async (otp: string): Promise<UserCredential> => {
  */
 export const getActiveConfirmationResult = (): ConfirmationResult | null => {
   return activeConfirmationResult;
+};
+
+export const getPhoneAuthErrorMessage = (error: unknown): string => {
+  const code = error && typeof error === "object" && "code" in error
+    ? String((error as { code?: string }).code)
+    : "";
+
+  switch (code) {
+    case "auth/invalid-phone-number":
+    case "auth/missing-phone-number":
+      return "Enter a valid phone number with country code, for example +919876543210.";
+    case "auth/code-expired":
+    case "auth/session-expired":
+      return "The OTP expired. Request a new code and try again.";
+    case "auth/invalid-verification-code":
+      return "The OTP is incorrect. Check the SMS and try again.";
+    case "auth/quota-exceeded":
+    case "auth/too-many-requests":
+      return "SMS requests are temporarily limited. Wait and try again.";
+    case "auth/captcha-check-failed":
+    case "auth/invalid-app-credential":
+      return "Phone security verification failed. Reload and try again.";
+    case "auth/network-request-failed":
+      return "Network error. Check your connection and retry.";
+    default:
+      return "SMS verification failed. Please try again.";
+  }
 };

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { User } from "../types";
 import LiquidOTP from "./LiquidOTP";
 import { Language, translations } from "../utils/i18n";
@@ -34,7 +34,8 @@ interface AuthProps {
   setResetToken: (token: string | null) => void;
   addSystemLog: (action: string, status: "Success" | "Failed" | "Blocked") => void;
   onGoogleLogin: () => Promise<{ success: boolean; error?: string }>;
-  onPhoneLogin?: (phone: string) => Promise<{ success: boolean; error?: string }>;
+  onSendPhoneOTP?: (phone: string) => Promise<{ success: boolean; error?: string }>;
+  onVerifyPhoneOTP?: (otp: string) => Promise<{ success: boolean; error?: string }>;
   onGuestLogin?: () => void;
   onCancel?: () => void;
   initialMode?: "login" | "register";
@@ -49,7 +50,8 @@ export default function Auth({
   onForgotPassword,
   onResendVerification,
   onGoogleLogin,
-  onPhoneLogin,
+  onSendPhoneOTP,
+  onVerifyPhoneOTP,
   onGuestLogin,
   onCancel,
   initialMode = "login",
@@ -85,7 +87,7 @@ export default function Auth({
   // Phone auth inputs
   const [phoneNumber, setPhoneNumber] = useState("");
   const [phoneStep, setPhoneStep] = useState<"enter_phone" | "enter_otp">("enter_phone");
-  const [generatedOtp, setGeneratedOtp] = useState("");
+  const [resendCountdown, setResendCountdown] = useState(0);
 
   // Verification state
   const [verificationEmail, setVerificationEmail] = useState("");
@@ -102,6 +104,12 @@ export default function Auth({
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [isVerifyingTurnstile, setIsVerifyingTurnstile] = useState(false);
+
+  useEffect(() => {
+    if (resendCountdown <= 0) return;
+    const timer = window.setTimeout(() => setResendCountdown((seconds) => seconds - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCountdown]);
 
   const verifyChallenge = async (action: TurnstileAction) => {
     if (!turnstileToken) {
@@ -194,29 +202,34 @@ export default function Auth({
   const handleSendPhoneOTP = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanPhone = phoneNumber.trim();
-    if (cleanPhone.length < 10) {
+    if (cleanPhone.replace(/\D/g, "").length < 10) {
       setErrorMsg(currentLang === "ta" ? "செல்லுபடியாகும் கைபேசி எண்ணை உள்ளிடவும் (10+ இலக்கங்கள்)." : "Please enter a valid phone number (10+ digits).");
       return;
     }
     if (!(await verifyChallenge("auth_login"))) return;
     setErrorMsg(null);
-    const simulatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-    setGeneratedOtp(simulatedOtp);
+    setLoading(true);
+    const result = await onSendPhoneOTP?.(cleanPhone);
+    setLoading(false);
+    if (!result?.success) {
+      setErrorMsg(result?.error || (currentLang === "ta" ? "OTP அனுப்ப முடியவில்லை." : "Could not send the verification code."));
+      return;
+    }
     setPhoneStep("enter_otp");
-    setInfoMsg(currentLang === "ta" ? `டெமோ OTP குறியீடு: ${simulatedOtp} (SMS வழியாக அனுப்பப்பட்டது)` : `Demo OTP Code: ${simulatedOtp} (Sent via SMS)`);
+    setResendCountdown(60);
+    setInfoMsg(currentLang === "ta" ? "உங்கள் கைபேசிக்கு அனுப்பப்பட்ட சரிபார்ப்புக் குறியீட்டை உள்ளிடவும்." : "Enter the verification code sent to your phone.");
   };
 
   const handleVerifyPhoneOTP = async (enteredOtp: string) => {
-    if (enteredOtp !== generatedOtp && enteredOtp !== "123456") {
-      setErrorMsg(currentLang === "ta" ? "தவறான OTP குறியீடு! மீண்டும் முயற்சிக்கவும்." : "Invalid OTP code! Please retry.");
+    if (!onVerifyPhoneOTP) {
+      setErrorMsg(currentLang === "ta" ? "கைபேசி உள்நுழைவு கிடைக்கவில்லை." : "Phone sign-in is unavailable.");
       return;
     }
-    if (!onPhoneLogin) return;
     setLoading(true);
     setErrorMsg(null);
-    const res = await onPhoneLogin(phoneNumber.trim());
+    const res = await onVerifyPhoneOTP(enteredOtp);
     if (!res.success) {
-      setErrorMsg(res.error || (currentLang === "ta" ? "கைபேசி உள்நுழைவு தோல்வியடைந்தது." : "Phone login failed."));
+      setErrorMsg(res.error || (currentLang === "ta" ? "சரிபார்ப்புக் குறியீடு தவறானது." : "The verification code is incorrect."));
     }
     setLoading(false);
   };
@@ -259,6 +272,7 @@ export default function Auth({
 
   return (
     <div className="min-h-screen w-full bg-[#F7F4EE] flex items-center justify-center p-3 sm:p-6 lg:p-10 font-sans selection:bg-[#3D0B14] selection:text-white relative">
+      <div id="recaptcha-container" />
       
       {/* Back to Home Button (floating at top left) */}
       {onCancel && (
@@ -582,14 +596,27 @@ export default function Auth({
                         <button
                           type="submit"
                           id="mobile-send-otp-btn"
-                          className="w-full py-3.5 bg-[#3B0B12] hover:bg-[#2A060D] text-white font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm cursor-pointer"
+                          disabled={loading || isVerifyingTurnstile}
+                          className="w-full py-3.5 bg-[#3B0B12] hover:bg-[#2A060D] text-white font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                         >
-                          <span>{currentLang === "ta" ? "OTP அனுப்புக" : "Send OTP"}</span>
-                          <ArrowRight className="w-4 h-4 text-amber-300" />
+                          {loading ? <RefreshCw className="w-4 h-4 animate-spin text-amber-300" /> : <ArrowRight className="w-4 h-4 text-amber-300" />}
+                          <span>{loading
+                            ? (currentLang === "ta" ? "OTP அனுப்பப்படுகிறது..." : "Sending OTP...")
+                            : (currentLang === "ta" ? "OTP அனுப்புக" : "Send OTP")}</span>
                         </button>
                       </form>
                     ) : (
                       <div className="space-y-4">
+                        <div>
+                          <h3 className="font-serif text-lg font-bold text-stone-900">
+                            {currentLang === "ta" ? "OTP சரிபார்ப்பு" : "Verify OTP"}
+                          </h3>
+                          <p className="mt-1 text-xs text-stone-500">
+                            {currentLang === "ta"
+                              ? "உங்கள் கைபேசிக்கு அனுப்பப்பட்ட 6 இலக்க குறியீட்டை உள்ளிடவும்."
+                              : "Enter the 6-digit code sent to your phone."}
+                          </p>
+                        </div>
                         <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-600">
                           <p>{currentLang === "ta" ? "எண்:" : "Phone:"} <span className="font-mono font-bold text-[#3B0B12]">{phoneNumber}</span></p>
                           <button
@@ -604,12 +631,23 @@ export default function Auth({
                         <LiquidOTP
                           length={6}
                           onComplete={handleVerifyPhoneOTP}
-                          onResend={() => {
-                            const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
-                            setGeneratedOtp(newOtp);
-                            setInfoMsg(currentLang === "ta" ? `புதிய OTP குறியீடு: ${newOtp}` : `New OTP Code: ${newOtp}`);
-                          }}
                         />
+                        {loading && (
+                          <p className="flex items-center justify-center gap-2 text-xs text-stone-600" role="status">
+                            <RefreshCw className="h-4 w-4 animate-spin" />
+                            {currentLang === "ta" ? "சரிபார்க்கப்படுகிறது..." : "Verifying..."}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={resendCountdown > 0 || loading}
+                          onClick={() => void handleSendPhoneOTP({ preventDefault: () => {} } as React.FormEvent)}
+                          className="w-full text-xs font-semibold text-[#5C121E] disabled:text-stone-400"
+                        >
+                          {resendCountdown > 0
+                            ? (currentLang === "ta" ? `${resendCountdown} வினாடிகளில் மீண்டும் அனுப்பு` : `Resend OTP in ${resendCountdown}s`)
+                            : (currentLang === "ta" ? "OTP மீண்டும் அனுப்பு" : "Resend OTP")}
+                        </button>
                       </div>
                     )}
                   </div>

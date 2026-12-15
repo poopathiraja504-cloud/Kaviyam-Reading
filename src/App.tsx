@@ -19,9 +19,9 @@ import {
   sendPasswordResetEmail,
   UserCredential
 } from "firebase/auth";
-import { addDoc, collection, doc, setDoc, getDocs, getDoc, serverTimestamp } from "firebase/firestore";
+import { addDoc, collection, doc, setDoc, getDocs, getDoc, onSnapshot, query, serverTimestamp, where } from "firebase/firestore";
 import { getBlob, getDownloadURL, ref as storageRef } from "firebase/storage";
-import { sendPhoneOtp, verifyPhoneOtp, clearRecaptchaVerifier } from "./lib/phoneAuth";
+import { sendPhoneOtp, verifyPhoneOtp, clearRecaptchaVerifier, formatE164PhoneNumber, getPhoneAuthErrorMessage } from "./lib/phoneAuth";
 
 // UI Components
 import Header from "./components/Header";
@@ -302,6 +302,8 @@ function toLibraryBook(record: FirestoreBook & Record<string, unknown>): Book {
     pageCount: record.pageCount,
     allowDownload: record.allowDownload,
     allowReadOnline: record.allowOnlineReading,
+    isPaid: record.isPaid === true,
+    price: typeof record.price === "number" ? record.price : undefined,
   };
 }
 
@@ -377,6 +379,7 @@ export default function App() {
   const [bookmarks, setBookmarks] = useState<string[]>([]);
   const [securityLogs, setSecurityLogs] = useState<SecurityLog[]>([]);
   const [emails, setEmails] = useState<SimulatedEmail[]>([]);
+  const [purchasedBookIds, setPurchasedBookIds] = useState<Set<string>>(new Set());
 
   // Quiz State
   const [userAttempts, setUserAttempts] = useState<QuizAttempt[]>(() => {
@@ -697,6 +700,28 @@ export default function App() {
     fetchFirestoreBooks();
   }, [currentUser?.id]);
 
+  useEffect(() => {
+    if (!currentUser || currentUser.id === "guest-user-session") {
+      setPurchasedBookIds(new Set());
+      return;
+    }
+
+    const purchasesQuery = query(
+      collection(db, "purchases"),
+      where("userId", "==", currentUser.id),
+    );
+    return onSnapshot(purchasesQuery, (snapshot) => {
+      setPurchasedBookIds(new Set(
+        snapshot.docs
+          .filter((item) => item.data().status === "active")
+          .map((item) => item.data().bookId as string),
+      ));
+    }, (error) => {
+      console.error("Could not load purchased books:", error);
+      setPurchasedBookIds(new Set());
+    });
+  }, [currentUser?.id]);
+
   // Load User Quiz Attempts from Firestore or LocalStorage
   useEffect(() => {
     const fetchQuizAttempts = async () => {
@@ -926,6 +951,54 @@ export default function App() {
       return { success: false, error: friendly };
     } finally {
       isGooglePopupActiveRef.current = false;
+    }
+  };
+
+  const handleSendPhoneOTP = async (phoneInput: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const cleanedPhone = phoneInput.trim().replace(/[\s\-()]/g, "");
+      const phone = cleanedPhone.startsWith("+")
+        ? cleanedPhone
+        : formatE164PhoneNumber("+91", cleanedPhone);
+      await sendPhoneOtp(phone);
+      return { success: true };
+    } catch (error) {
+      console.error("Firebase phone OTP dispatch failed:", error);
+      return { success: false, error: getPhoneAuthErrorMessage(error) };
+    }
+  };
+
+  const handleVerifyPhoneOTP = async (otp: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const credential = await verifyPhoneOtp(otp);
+      const user = credential.user;
+      const userRef = doc(db, "users", user.uid);
+      const existing = await getDoc(userRef);
+      const existingData = existing.data();
+      const existingRole = existingData?.role;
+      const role = existingRole === "editor" || existingRole === "admin" ? existingRole : "user";
+      const token = await getIdTokenResult(user, true);
+      const isAdmin = token.claims.admin === true || existingData?.isAdmin === true || role === "admin";
+
+      await setDoc(userRef, {
+        uid: user.uid,
+        phoneNumber: user.phoneNumber,
+        displayName: existingData?.displayName || user.phoneNumber || "Phone Reader",
+        role,
+        isAdmin,
+        createdAt: existingData?.createdAt || serverTimestamp(),
+        lastLogin: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        ...(existingData?.email ? { email: existingData.email } : {}),
+      }, { merge: true });
+
+      addSystemLog(`Phone OTP Login Success (${user.phoneNumber || user.uid})`, "Success");
+      navigateAfterAuthSuccess(isAdmin);
+      return { success: true };
+    } catch (error) {
+      console.error("Firebase phone OTP verification failed:", error);
+      addSystemLog("Phone OTP Login Failed", "Failed");
+      return { success: false, error: getPhoneAuthErrorMessage(error) };
     }
   };
 
@@ -1176,6 +1249,8 @@ export default function App() {
         setResetToken={setResetToken}
         addSystemLog={addSystemLog}
         onGoogleLogin={handleGoogleLogin}
+        onSendPhoneOTP={handleSendPhoneOTP}
+        onVerifyPhoneOTP={handleVerifyPhoneOTP}
         onGuestLogin={handleGuestLogin}
         onCancel={() => navigateTo("home")}
         lang={lang}
@@ -1399,6 +1474,8 @@ export default function App() {
                 onToggleBookmark={() => handleToggleBookmark(selectedBook.id)}
                 lang={lang}
                 onDownloadBook={(book) => { void handleDownloadBook(book); }}
+                purchased={purchasedBookIds.has(selectedBook.id)}
+                onPurchased={() => setPurchasedBookIds((current) => new Set([...current, selectedBook.id]))}
               />
             ) : (
               <>

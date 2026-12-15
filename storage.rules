@@ -18,6 +18,12 @@ service firebase.storage {
         && firestore.get(/databases/(default)/documents/books/$(bookId)).data.published == true;
     }
 
+    function hasPurchased(bookId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/purchases/$(request.auth.uid + "_" + bookId))
+        && firestore.get(/databases/(default)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.status == "active";
+    }
+
     match /covers/{bookId}/{fileName} {
       allow read: if publishedBook(bookId) || isEditor();
       allow create, update: if isAdmin()
@@ -28,6 +34,10 @@ service firebase.storage {
 
     match /books/{bookId}/{fileName} {
       allow read: if publishedBook(bookId)
+        && (
+          firestore.get(/databases/(default)/documents/books/$(bookId)).data.isPaid != true
+          || hasPurchased(bookId)
+        )
         && (
           firestore.get(/databases/(default)/documents/books/$(bookId)).data.allowOnlineReading == true
           || firestore.get(/databases/(default)/documents/books/$(bookId)).data.allowDownload == true

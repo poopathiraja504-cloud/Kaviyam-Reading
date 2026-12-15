@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { BookOpen, Star, Bookmark, Play, ArrowLeft, Volume2, MessageSquare, Share2, Clock, Check, Download, FileText, CheckCircle } from "lucide-react";
+import { BookOpen, Star, Bookmark, Play, ArrowLeft, Volume2, MessageSquare, Share2, Clock, Check, Download, FileText, CheckCircle, ShoppingBag } from "lucide-react";
 import { Book, Chapter, Review } from "../types";
 import { Language, translations } from "../utils/i18n";
 import Book3D from "./Book3D";
+import { purchaseBook } from "../services/paymentService";
 
 interface BookDetailsProps {
   book: Book;
@@ -12,6 +13,8 @@ interface BookDetailsProps {
   onToggleBookmark: () => void;
   lang: Language;
   onDownloadBook?: (book: Book) => void;
+  purchased?: boolean;
+  onPurchased?: () => void;
 }
 
 export default function BookDetails({
@@ -22,14 +25,32 @@ export default function BookDetails({
   onToggleBookmark,
   lang,
   onDownloadBook,
+  purchased = false,
+  onPurchased,
 }: BookDetailsProps) {
   const [activeTab, setActiveTab] = useState<"about" | "chapters" | "reviews">("about");
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
+  const [purchasing, setPurchasing] = useState(false);
   const t = (key: string): string => {
     const res = (translations[lang] as Record<string, any>)[key];
     return typeof res === "string" ? res : key;
   };
-  const canReadOnline = Boolean(book.pdfUrl || (book.storagePath && book.allowReadOnline) || book.chapters.length > 0);
-  const canDownload = book.allowDownload === true || (!book.storagePath && Boolean(book.pdfUrl));
+  const isLocked = book.isPaid === true && !purchased;
+  const canReadOnline = !isLocked && Boolean(book.pdfUrl || (book.storagePath && book.allowReadOnline) || book.chapters.length > 0);
+  const canDownload = !isLocked && (book.allowDownload === true || (!book.storagePath && Boolean(book.pdfUrl)));
+
+  const handlePurchase = async () => {
+    setPurchasing(true);
+    setPurchaseError(null);
+    try {
+      const unlocked = await purchaseBook(book.id, book.title);
+      if (unlocked) onPurchased?.();
+    } catch (error) {
+      setPurchaseError(error instanceof Error ? error.message : "Payment failed. Please retry.");
+    } finally {
+      setPurchasing(false);
+    }
+  };
 
   return (
     <div className="space-y-6 font-sans pb-12 max-w-6xl mx-auto">
@@ -112,6 +133,15 @@ export default function BookDetails({
 
           {/* Action Buttons Row */}
           <div className="flex flex-wrap items-center gap-4 pt-4">
+            {isLocked && (
+              <button
+                onClick={() => void handlePurchase()}
+                disabled={purchasing}
+                className="px-8 py-3.5 rounded-xl bg-[#D4AF37] text-[#3B0B12] font-bold text-sm shadow-xl hover:bg-amber-300 disabled:opacity-60"
+              >
+                <span className="flex items-center gap-2"><ShoppingBag className="h-4 w-4" />{purchasing ? "Processing..." : `Buy ₹${book.price}`}</span>
+              </button>
+            )}
             <button
               onClick={() => onStartReading(1)}
               disabled={!canReadOnline}
@@ -145,6 +175,7 @@ export default function BookDetails({
               <span>{isBookmarked ? t("inMyBooks") : t("addToMyBooks")}</span>
             </button>
           </div>
+          {purchaseError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{purchaseError}</p>}
 
         </div>
 

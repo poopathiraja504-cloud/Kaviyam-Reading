@@ -43,6 +43,8 @@ export interface FirestoreBook {
   copyrightStatus: "cleared" | "public_domain" | "cc" | "licensed";
   allowOnlineReading: boolean;
   allowDownload: boolean;
+  isPaid?: boolean;
+  price?: number;
   accessLevel: "public" | "signed_in";
   featured: boolean;
   published: boolean;

@@ -13,6 +13,12 @@ service cloud.firestore {
       return isAdmin();
     }
 
+    function hasPurchased(bookId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/purchases/$(request.auth.uid + "_" + bookId))
+        && get(/databases/$(database)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.status == "active";
+    }
+
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if signedIn() && request.auth.uid == uid
@@ -47,6 +53,7 @@ service cloud.firestore {
         && request.resource.data.copyrightStatus in ["cleared", "public_domain", "cc", "licensed"]
         && request.resource.data.allowOnlineReading is bool
         && request.resource.data.allowDownload is bool
+        && (!request.resource.data.isPaid || request.resource.data.price in [10, 20, 30, 50])
         && request.resource.data.accessLevel in ["public", "signed_in"]
         && request.resource.data.published is bool
         && request.resource.data.createdBy == request.auth.uid;
@@ -111,6 +118,16 @@ service cloud.firestore {
     match /readingProgress/{uid}/books/{bookId} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create, update, delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    match /purchases/{purchaseId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if false;
     }
 
     match /chapters/{chapterId} {

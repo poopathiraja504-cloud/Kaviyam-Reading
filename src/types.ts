@@ -90,6 +90,7 @@ export interface Book {
   storagePath?: string;
   allowDownload?: boolean;
   allowReadOnline?: boolean;
+  isPaid?: boolean;
 }
 
 export interface SecurityLog {
