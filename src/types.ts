@@ -66,10 +66,17 @@ export interface Book {
   id: string;
   title: string;
   tamilTitle?: string;
+  englishTitle?: string;
   author: string;
   description: string;
   coverUrl: string;
+  coverImage?: string;
   genre: string;
+  category?: string;
+  categoryLabelTa?: string;
+  categoryIds?: string[];
+  tags?: string[];
+  language?: string;
   chapters: Chapter[];
   rating: number;
   ratingCount: number;
@@ -78,19 +85,76 @@ export interface Book {
   pdfUrl?: string;
   fileSize?: string;
   monthYear?: string;
+  publicationInfo?: string;
+  publicationYear?: string;
   pageCount?: number;
   publisher?: string;
   highlights?: string[];
   isPdf?: boolean;
+  hasVerifiedPdf?: boolean;
+  editionStatus?: "verified_local_pdf" | "verified_storage_pdf" | "pdf_pending" | "text_sample_only";
+  editionNote?: string;
   issueNumber?: string;
   tableOfContents?: any[];
   price?: number | string;
+  numericPrice?: number;
+  currency?: string;
   isbn?: string;
   downloadUrl?: string;
   storagePath?: string;
+  pdfStoragePath?: string;
   allowDownload?: boolean;
   allowReadOnline?: boolean;
   isPaid?: boolean;
+  isFree?: boolean;
+  bookType?: "free" | "premium";
+  isPublished?: boolean;
+  featured?: boolean;
+  popularity?: number;
+  licenseType?: "public_domain" | "cc" | "original" | "licensed" | "verify_required";
+  licenseInformation?: string;
+  licenseUrl?: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  publishedAt?: unknown;
+}
+
+export interface PurchaseRecord {
+  id: string;
+  userId: string;
+  bookId: string;
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+  orderId?: string;
+  paymentId?: string;
+  amount: number;
+  currency: string;
+  paymentStatus: "verified" | "pending" | "failed" | "refunded" | string;
+  status: "active" | "revoked" | string;
+  purchasedAt?: unknown;
+  verifiedAt?: unknown;
+}
+
+export interface ReadingHistoryRecord {
+  id?: string;
+  userId: string;
+  bookId: string;
+  lastPage: number;
+  currentPage: number;
+  totalPages?: number;
+  progress?: number;
+  progressPercent?: number;
+  updatedAt?: unknown;
+  lastReadAt: unknown;
+}
+
+export interface BookmarkRecord {
+  id?: string;
+  userId: string;
+  bookId: string;
+  createdAt: unknown;
 }
 
 export interface SecurityLog {

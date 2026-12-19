@@ -26,7 +26,7 @@ Server-only configuration:
 
 Never set the Turnstile secret or service-account JSON as a `VITE_` value. Do not commit `.env.local` or service-account files.
 
-The Firebase web configuration must be from the `kaviyam-reading-b3e8e` web app. Generate the Web Push certificate in Firebase Console > Project settings > Cloud Messaging and put its public key in `VITE_FIREBASE_VAPID_KEY`.
+The Firebase web configuration must be from the `kaviyam-reading-26` web app. Generate the Web Push certificate in Firebase Console > Project settings > Cloud Messaging and put its public key in `VITE_FIREBASE_VAPID_KEY`.
 
 ## Build and deploy
 

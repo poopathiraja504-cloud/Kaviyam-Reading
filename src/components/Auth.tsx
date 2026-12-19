@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { User } from "../types";
-import LiquidOTP from "./LiquidOTP";
 import { Language, translations } from "../utils/i18n";
 import TurnstileChallenge from "./TurnstileChallenge";
 import {
@@ -12,7 +11,6 @@ import {
   BookOpen, 
   Mail, 
   Lock, 
-  Phone, 
   ArrowRight, 
   AlertCircle, 
   CheckCircle2,
@@ -50,8 +48,6 @@ export default function Auth({
   onForgotPassword,
   onResendVerification,
   onGoogleLogin,
-  onSendPhoneOTP,
-  onVerifyPhoneOTP,
   onGuestLogin,
   onCancel,
   initialMode = "login",
@@ -68,8 +64,7 @@ export default function Auth({
     }
   };
 
-  // Auth modes: primary login ("email" | "mobile"), "forgot", "verification"
-  const [authMethod, setAuthMethod] = useState<"email" | "mobile">("email");
+  // Auth views: "standard" (email/password login), "register", "forgot", "verification"
   const [viewState, setViewState] = useState<"standard" | "register" | "forgot" | "verification">(
     initialMode === "register" ? "register" : "standard",
   );
@@ -83,11 +78,6 @@ export default function Auth({
   // Login inputs
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-
-  // Phone auth inputs
-  const [phoneNumber, setPhoneNumber] = useState("");
-  const [phoneStep, setPhoneStep] = useState<"enter_phone" | "enter_otp">("enter_phone");
-  const [resendCountdown, setResendCountdown] = useState(0);
 
   // Verification state
   const [verificationEmail, setVerificationEmail] = useState("");
@@ -104,12 +94,6 @@ export default function Auth({
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [isVerifyingTurnstile, setIsVerifyingTurnstile] = useState(false);
-
-  useEffect(() => {
-    if (resendCountdown <= 0) return;
-    const timer = window.setTimeout(() => setResendCountdown((seconds) => seconds - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [resendCountdown]);
 
   const verifyChallenge = async (action: TurnstileAction) => {
     if (!turnstileToken) {
@@ -194,42 +178,6 @@ export default function Auth({
     const result = await onRegister(registerEmail.trim(), registerName.trim(), "", "", registerPassword);
     if (!result.success) {
       setErrorMsg(result.error || (currentLang === "ta" ? "கணக்கை உருவாக்க முடியவில்லை." : "Could not create the account."));
-    }
-    setLoading(false);
-  };
-
-  // Handle Phone Auth
-  const handleSendPhoneOTP = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanPhone = phoneNumber.trim();
-    if (cleanPhone.replace(/\D/g, "").length < 10) {
-      setErrorMsg(currentLang === "ta" ? "செல்லுபடியாகும் கைபேசி எண்ணை உள்ளிடவும் (10+ இலக்கங்கள்)." : "Please enter a valid phone number (10+ digits).");
-      return;
-    }
-    if (!(await verifyChallenge("auth_login"))) return;
-    setErrorMsg(null);
-    setLoading(true);
-    const result = await onSendPhoneOTP?.(cleanPhone);
-    setLoading(false);
-    if (!result?.success) {
-      setErrorMsg(result?.error || (currentLang === "ta" ? "OTP அனுப்ப முடியவில்லை." : "Could not send the verification code."));
-      return;
-    }
-    setPhoneStep("enter_otp");
-    setResendCountdown(60);
-    setInfoMsg(currentLang === "ta" ? "உங்கள் கைபேசிக்கு அனுப்பப்பட்ட சரிபார்ப்புக் குறியீட்டை உள்ளிடவும்." : "Enter the verification code sent to your phone.");
-  };
-
-  const handleVerifyPhoneOTP = async (enteredOtp: string) => {
-    if (!onVerifyPhoneOTP) {
-      setErrorMsg(currentLang === "ta" ? "கைபேசி உள்நுழைவு கிடைக்கவில்லை." : "Phone sign-in is unavailable.");
-      return;
-    }
-    setLoading(true);
-    setErrorMsg(null);
-    const res = await onVerifyPhoneOTP(enteredOtp);
-    if (!res.success) {
-      setErrorMsg(res.error || (currentLang === "ta" ? "சரிபார்ப்புக் குறியீடு தவறானது." : "The verification code is incorrect."));
     }
     setLoading(false);
   };
@@ -384,39 +332,9 @@ export default function Auth({
                 <h2 className="text-2xl sm:text-3xl font-serif font-bold text-stone-900 tracking-tight">
                   {currentLang === "ta" ? "மீண்டும் நல்வரவு" : "Welcome Back"}
                 </h2>
-                <p className="text-xs sm:text-sm text-stone-500 mt-1">
+                <p className="text-xs sm:text-sm text-stone-500 mt-1 mb-5">
                   {currentLang === "ta" ? "உங்கள் வாசிப்புப் பயணத்தைத் தொடருங்கள்." : "Continue your reading journey."}
                 </p>
-
-                {/* Email / Mobile Switcher Tabs */}
-                <div className="flex bg-stone-100 p-1 rounded-xl border border-stone-200/70 mt-4 mb-5">
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMethod("email"); setErrorMsg(null); setInfoMsg(null); }}
-                    id="auth-tab-email"
-                    className={`flex-1 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      authMethod === "email" 
-                        ? "bg-white text-stone-900 shadow-xs border border-stone-200/80" 
-                        : "text-stone-500 hover:text-stone-800"
-                    }`}
-                  >
-                    <Mail className="w-4 h-4 text-stone-600" />
-                    <span>{currentLang === "ta" ? "மின்னஞ்சல்" : "Email"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMethod("mobile"); setErrorMsg(null); setInfoMsg(null); }}
-                    id="auth-tab-mobile"
-                    className={`flex-1 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      authMethod === "mobile" 
-                        ? "bg-white text-stone-900 shadow-xs border border-stone-200/80" 
-                        : "text-stone-500 hover:text-stone-800"
-                    }`}
-                  >
-                    <Phone className="w-4 h-4 text-stone-600" />
-                    <span>{currentLang === "ta" ? "கைபேசி" : "Mobile"}</span>
-                  </button>
-                </div>
 
                 {/* Error / Alert Message */}
                 {errorMsg && (
@@ -444,8 +362,7 @@ export default function Auth({
                 </div>
 
                 {/* EMAIL LOGIN FORM */}
-                {authMethod === "email" && (
-                  <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <form onSubmit={handleLoginSubmit} className="space-y-4">
                     {/* Email Input */}
                     <div>
                       <label className="block text-xs font-semibold text-stone-700 mb-1.5">
@@ -568,90 +485,6 @@ export default function Auth({
                       <span>{currentLang === "ta" ? "Google மூலம் தொடர்க" : "Continue with Google"}</span>
                     </button>
                   </form>
-                )}
-
-                {/* MOBILE / PHONE LOGIN FORM */}
-                {authMethod === "mobile" && (
-                  <div className="space-y-4">
-                    {phoneStep === "enter_phone" ? (
-                      <form onSubmit={handleSendPhoneOTP} className="space-y-4">
-                        <div>
-                          <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                            {currentLang === "ta" ? "கைபேசி எண் (Mobile Number)" : "Mobile Number"}
-                          </label>
-                          <div className="relative">
-                            <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
-                            <input
-                              type="tel"
-                              value={phoneNumber}
-                              onChange={(e) => setPhoneNumber(e.target.value)}
-                              placeholder="+91 98765 43210"
-                              id="mobile-phone-input"
-                              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 focus:border-[#3B0B12] focus:ring-1 focus:ring-[#3B0B12] text-sm text-stone-900 placeholder:text-stone-400 outline-none transition-all bg-white font-mono"
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        <button
-                          type="submit"
-                          id="mobile-send-otp-btn"
-                          disabled={loading || isVerifyingTurnstile}
-                          className="w-full py-3.5 bg-[#3B0B12] hover:bg-[#2A060D] text-white font-bold rounded-xl transition-all shadow-md flex items-center justify-center gap-2 text-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {loading ? <RefreshCw className="w-4 h-4 animate-spin text-amber-300" /> : <ArrowRight className="w-4 h-4 text-amber-300" />}
-                          <span>{loading
-                            ? (currentLang === "ta" ? "OTP அனுப்பப்படுகிறது..." : "Sending OTP...")
-                            : (currentLang === "ta" ? "OTP அனுப்புக" : "Send OTP")}</span>
-                        </button>
-                      </form>
-                    ) : (
-                      <div className="space-y-4">
-                        <div>
-                          <h3 className="font-serif text-lg font-bold text-stone-900">
-                            {currentLang === "ta" ? "OTP சரிபார்ப்பு" : "Verify OTP"}
-                          </h3>
-                          <p className="mt-1 text-xs text-stone-500">
-                            {currentLang === "ta"
-                              ? "உங்கள் கைபேசிக்கு அனுப்பப்பட்ட 6 இலக்க குறியீட்டை உள்ளிடவும்."
-                              : "Enter the 6-digit code sent to your phone."}
-                          </p>
-                        </div>
-                        <div className="p-3 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-600">
-                          <p>{currentLang === "ta" ? "எண்:" : "Phone:"} <span className="font-mono font-bold text-[#3B0B12]">{phoneNumber}</span></p>
-                          <button
-                            type="button"
-                            onClick={() => setPhoneStep("enter_phone")}
-                            className="text-[11px] text-stone-500 hover:text-[#3B0B12] underline mt-1 cursor-pointer"
-                          >
-                            {currentLang === "ta" ? "எண்ணை மாற்றுக" : "Change number"}
-                          </button>
-                        </div>
-
-                        <LiquidOTP
-                          length={6}
-                          onComplete={handleVerifyPhoneOTP}
-                        />
-                        {loading && (
-                          <p className="flex items-center justify-center gap-2 text-xs text-stone-600" role="status">
-                            <RefreshCw className="h-4 w-4 animate-spin" />
-                            {currentLang === "ta" ? "சரிபார்க்கப்படுகிறது..." : "Verifying..."}
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          disabled={resendCountdown > 0 || loading}
-                          onClick={() => void handleSendPhoneOTP({ preventDefault: () => {} } as React.FormEvent)}
-                          className="w-full text-xs font-semibold text-[#5C121E] disabled:text-stone-400"
-                        >
-                          {resendCountdown > 0
-                            ? (currentLang === "ta" ? `${resendCountdown} வினாடிகளில் மீண்டும் அனுப்பு` : `Resend OTP in ${resendCountdown}s`)
-                            : (currentLang === "ta" ? "OTP மீண்டும் அனுப்பு" : "Resend OTP")}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
 
                 <div className="mt-5 text-center text-xs text-stone-600">
                   <button

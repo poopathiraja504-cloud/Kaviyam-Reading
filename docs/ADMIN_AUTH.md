@@ -31,7 +31,7 @@ The script requires an existing, enabled, verified account; it preserves other e
 Deploy rules with:
 
 ```powershell
-firebase use kaviyam-reading-b3e8e
+firebase use kaviyam-reading-26
 firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 

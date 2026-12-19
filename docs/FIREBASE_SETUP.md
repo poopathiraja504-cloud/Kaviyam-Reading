@@ -2,7 +2,7 @@
 
 ## Project and web app
 
-Use Firebase project `kaviyam-reading-b3e8e` and its registered web app. Configure the six Firebase web values as Netlify environment variables; the client reads no checked-in Firebase config file.
+Use Firebase project `kaviyam-reading-26` and its registered web app. Configure the six Firebase web values as Netlify environment variables; the client reads no checked-in Firebase config file.
 
 Enable:
 
@@ -24,7 +24,7 @@ The application uses `users/{uid}` and per-user FCM tokens under `users/{uid}/fc
 ## Deploy Firebase rules
 
 ```powershell
-firebase use kaviyam-reading-b3e8e
+firebase use kaviyam-reading-26
 firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 

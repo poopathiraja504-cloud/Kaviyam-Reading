@@ -15,13 +15,25 @@ service firebase.storage {
 
     function publishedBook(bookId) {
       return firestore.exists(/databases/(default)/documents/books/$(bookId))
-        && firestore.get(/databases/(default)/documents/books/$(bookId)).data.published == true;
+        && (
+          firestore.get(/databases/(default)/documents/books/$(bookId)).data.published == true
+          || firestore.get(/databases/(default)/documents/books/$(bookId)).data.isPublished == true
+        );
+    }
+
+    function isPaidBook(bookId) {
+      return firestore.get(/databases/(default)/documents/books/$(bookId)).data.isPaid == true
+        || firestore.get(/databases/(default)/documents/books/$(bookId)).data.isFree == false
+        || firestore.get(/databases/(default)/documents/books/$(bookId)).data.bookType == "premium";
     }
 
     function hasPurchased(bookId) {
       return signedIn()
         && firestore.exists(/databases/(default)/documents/purchases/$(request.auth.uid + "_" + bookId))
-        && firestore.get(/databases/(default)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.status == "active";
+        && (
+          firestore.get(/databases/(default)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.status == "active"
+          || firestore.get(/databases/(default)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.paymentStatus == "verified"
+        );
     }
 
     match /covers/{bookId}/{fileName} {
@@ -34,10 +46,7 @@ service firebase.storage {
 
     match /books/{bookId}/{fileName} {
       allow read: if publishedBook(bookId)
-        && (
-          firestore.get(/databases/(default)/documents/books/$(bookId)).data.isPaid != true
-          || hasPurchased(bookId)
-        )
+        && (!isPaidBook(bookId) || hasPurchased(bookId))
         && (
           firestore.get(/databases/(default)/documents/books/$(bookId)).data.allowOnlineReading == true
           || firestore.get(/databases/(default)/documents/books/$(bookId)).data.allowDownload == true

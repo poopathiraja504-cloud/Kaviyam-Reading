@@ -1,4 +1,5 @@
 import { Book } from "./types";
+import { TAMIL_DIGITAL_LIBRARY_BOOKS } from "./data/tamilLibraryCatalog";
 
 export const FEATURED_TAMIL_BOOKS: Book[] = [
   {
@@ -358,7 +359,9 @@ export const CLASSIC_BOOKS: Book[] = [
   }
 ];
 
-export const PRESET_BOOKS: Book[] = [
+export const LEGACY_PRESET_BOOKS: Book[] = [
   ...FEATURED_TAMIL_BOOKS,
   ...CLASSIC_BOOKS
 ];
+
+export const PRESET_BOOKS: Book[] = TAMIL_DIGITAL_LIBRARY_BOOKS;

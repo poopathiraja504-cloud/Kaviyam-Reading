@@ -9,6 +9,7 @@
     "lint": "tsc --noEmit",
     "provision:admin": "node scripts/provision-admin.mjs",
     "test:turnstile": "node --test scripts/verify-turnstile.test.mjs",
+    "test:library": "node --test scripts/library-logic.test.mjs",
     "preview": "vite preview",
     "start": "node server.ts"
   },

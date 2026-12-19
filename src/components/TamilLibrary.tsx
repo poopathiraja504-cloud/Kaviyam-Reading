@@ -1,462 +1,361 @@
-import React, { useState, useMemo } from "react";
-import { 
-  BookOpen, 
-  Search, 
-  Filter, 
-  Star, 
-  ExternalLink, 
-  Globe, 
-  BookMarked, 
-  Play, 
-  Sparkles, 
-  Bookmark, 
-  Download, 
+import React, { useMemo, useState } from "react";
+import {
+  BookOpen,
+  Search,
+  Globe,
+  ExternalLink,
   Layers,
-  ArrowRight,
-  FileText,
-  Library as LibraryIcon
+  ChevronRight,
+  X,
+  Crown,
+  FileCheck2,
+  Library as LibraryIcon,
 } from "lucide-react";
-import { Book } from "../types";
-import { Language, translations } from "../utils/i18n";
-import Book3D from "./Book3D";
-import TiltCard from "./TiltCard";
+import type { Book, ReadingHistoryRecord } from "../types";
+import type { Language } from "../utils/i18n";
+import { TAMIL_CATEGORIES, normalizeCategoryId } from "../data/tamilCategories";
+import { toEpochMs } from "../utils/firestoreDates";
+import TamilBookCard from "./TamilBookCard";
 
 interface TamilLibraryProps {
   books: Book[];
   onSelectBook: (bookId: string) => void;
   bookmarks: string[];
   onToggleBookmark: (bookId: string) => void;
-  onAddCustomBook: (newBook: any) => void;
+  onAddCustomBook?: (newBook: Book) => void;
+  purchasedBookIds?: Set<string>;
+  readingHistory?: Record<string, ReadingHistoryRecord>;
   lang: Language;
   externalCategory?: string;
-  onCategoryChange?: (cat: any) => void;
+  onCategoryChange?: (cat: string) => void;
 }
+
+const PAGE_SIZE = 12;
 
 export default function TamilLibrary({
   books,
   onSelectBook,
   bookmarks,
   onToggleBookmark,
-  onAddCustomBook,
+  purchasedBookIds = new Set(),
+  readingHistory = {},
   lang,
+  externalCategory,
+  onCategoryChange,
 }: TamilLibraryProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeCategory, setActiveCategory] = useState<string>("all");
-  const [selectedGenre, setSelectedGenre] = useState<string>("all");
-  const [selectedAuthor, setSelectedAuthor] = useState<string>("all");
-  const [selectedSort, setSelectedSort] = useState<string>("popularity");
+  const [localCategory, setLocalCategory] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "free" | "premium" | "pdf" | "recent">("all");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  // Ingest Novel state
-  const [ingestName, setIngestName] = useState("");
-  const [isIngesting, setIsIngesting] = useState(false);
-  const [ingestResult, setIngestResult] = useState<Book | null>(null);
-  const [ingestError, setIngestError] = useState<string | null>(null);
+  const activeCategory = externalCategory ? (externalCategory === "all" ? "all" : normalizeCategoryId(externalCategory)) : localCategory;
 
-  const t = (key: keyof typeof translations["ta"]) => translations[lang][key] || key;
+  const setCategory = (cat: string) => {
+    setLocalCategory(cat);
+    onCategoryChange?.(cat);
+    setVisibleCount(PAGE_SIZE);
+  };
 
-  // Categories list matching user requirement #2
-  const categories = [
-    { id: "all", label: lang === "ta" ? "அனைத்து படைப்புகள்" : "All Literature" },
-    { id: "classics", label: t("tamilClassics") },
-    { id: "novels", label: t("tamilNovels") },
-    { id: "historical", label: t("historicalNovels") },
-    { id: "romance", label: t("romanticNovels") },
-    { id: "stories", label: t("shortStories") },
-    { id: "literary", label: t("literaryWorks") },
-    { id: "modern", label: t("modernTamilLit") },
-    { id: "free", label: t("freeTamilBooks") },
-    { id: "rare", label: t("rareAcademicBooks") },
-  ];
+  const isPremiumBook = (book: Book) =>
+    Boolean(
+      (book.isPaid || book.isFree === false || book.bookType === "premium") &&
+        Number(book.numericPrice ?? book.price ?? 0) > 0
+    );
 
-  // Major Online Archives & Databases (#3)
+  const hasReadablePdf = (book: Book) =>
+    Boolean(
+      book.hasVerifiedPdf ||
+        (book.pdfUrl && book.pdfUrl.trim().length > 0) ||
+        (book.pdfStoragePath && book.pdfStoragePath.trim().length > 0) ||
+        (book.storagePath && book.storagePath.trim().length > 0)
+    );
+
+  const filteredBooks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = books.filter((book) => {
+      if (q) {
+        const hay = [
+          book.title,
+          book.tamilTitle,
+          book.englishTitle,
+          book.author,
+          book.description,
+          book.category,
+          book.genre,
+          ...(book.tags || []),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      if (activeCategory !== "all") {
+        const cats = new Set([
+          normalizeCategoryId(book.category || book.genre),
+          ...(Array.isArray(book.categoryIds) ? book.categoryIds.map(normalizeCategoryId) : []),
+        ]);
+        if (!cats.has(activeCategory)) return false;
+      }
+
+      if (typeFilter === "free") return !isPremiumBook(book);
+      if (typeFilter === "premium") return isPremiumBook(book);
+      if (typeFilter === "pdf") return hasReadablePdf(book);
+      return true;
+    });
+
+    if (typeFilter === "recent") {
+      return [...list].sort(
+        (a, b) =>
+          toEpochMs((b.createdAt ?? b.publishedAt) as never) -
+          toEpochMs((a.createdAt ?? a.publishedAt) as never)
+      );
+    }
+
+    return [...list].sort((a, b) => {
+      const aPdf = hasReadablePdf(a) ? 1 : 0;
+      const bPdf = hasReadablePdf(b) ? 1 : 0;
+      if (aPdf !== bPdf) return bPdf - aPdf;
+      return (b.popularity ?? 0) - (a.popularity ?? 0);
+    });
+  }, [books, searchQuery, activeCategory, typeFilter]);
+
+  const visibleBooks = filteredBooks.slice(0, visibleCount);
+  const hasMore = filteredBooks.length > visibleCount;
+
   const onlineArchives = [
+    {
+      title: "Project Madurai (மதுரைத் திட்டம்)",
+      domain: "projectmadurai.org",
+      url: "https://www.projectmadurai.org/",
+      desc:
+        lang === "ta"
+          ? "சங்க இலக்கியம் முதல் தற்கால படைப்புகள் வரையிலான இலவச பொது உரிம மின்னூல் காப்பகம்."
+          : "Open voluntary electronic library of public-domain Tamil literary classics.",
+    },
     {
       title: "Tamil Digital Library (தமிழ் இணையக் கல்விக்கழகம்)",
       domain: "tamildigitallibrary.in",
       url: "https://tamildigitallibrary.in/",
-      desc: lang === "ta"
-        ? "100,000 க்கும் மேற்பட்ட அரிய தமிழ் ஏட்டுச்சுவடிகள், நூல்கள் மற்றும் இதழ்களின் டிஜிட்டல் காப்பகம்."
-        : "Access over 100,000+ digitized rare Tamil palm-leaf manuscripts, books, and periodicals."
+      desc:
+        lang === "ta"
+          ? "அரிய தமிழ் ஏட்டுச்சுவடிகள், பழைய பதிப்புகள் மற்றும் ஆய்வு நூல்களின் அதிகாரப்பூர்வ டிஜிட்டல் காப்பகம்."
+          : "Official digitized archive of rare Tamil manuscripts, historical editions, and periodicals.",
     },
     {
-      title: "Free Tamil Ebooks (இலவச தமிழ் புத்தகங்கள்)",
+      title: "Free Tamil Ebooks (கணியம் அறக்கட்டளை)",
       domain: "freetamilebooks.com",
       url: "https://freetamilebooks.com/",
-      desc: lang === "ta"
-        ? "கிரியேட்டிவ் காமன்ஸ் உரிமையுடைய நவீன மற்றும் செவ்வியல் தமிழ் மின்னூல்கள்."
-        : "Creative Commons licensed contemporary and classical Tamil ebooks for open reading."
+      desc:
+        lang === "ta"
+          ? "Creative Commons உரிமத்தின் கீழ் வெளியிடப்படும் நவீன மற்றும் கல்வித் தமிழ் மின்னூல்கள்."
+          : "Creative Commons licensed contemporary and educational Tamil ebooks.",
     },
-    {
-      title: "Tamil Books PDF / Project Madurai (மதுரைத் திட்டம்)",
-      domain: "projectmadurai.org",
-      url: "https://www.projectmadurai.org/",
-      desc: lang === "ta"
-        ? "சங்க இலக்கியம் முதல் தற்கால படைப்புகள் வரையிலான திறந்தநிலை மின்னூல் தொகுப்பு."
-        : "Open electronic library of ancient, medieval, and modern Tamil literary classics."
-    },
-    {
-      title: "Noolaham Digital Archive (நூலகம் நிறுவனம்)",
-      domain: "noolaham.org",
-      url: "http://www.noolaham.org/",
-      desc: lang === "ta"
-        ? "ஈழத்து தமிழ் ஆவணங்கள் மற்றும் கலாச்சார படைப்புகளின் சர்வதேச டிஜிட்டல் காப்பகம்."
-        : "Digital documentation of Sri Lankan Tamil literature, periodicals, and cultural heritage."
-    }
   ];
-
-  // Contemporary & Romantic Novel Hubs (#4)
-  const novelHubs = [
-    {
-      title: "SM Tamil Novels Forum",
-      domain: "smtamilnovels.com",
-      url: "https://smtamilnovels.com/",
-      desc: lang === "ta"
-        ? "பிரபல தமிழ் நாவலாசிரியர்களின் தொடர்கதைகள் மற்றும் வாசகர் விவாதக் கூடம்."
-        : "Active reader community and serialization platform for popular Tamil romance and family fiction."
-    },
-    {
-      title: "All Tamil Novels Blog",
-      domain: "alltamilnovels.com",
-      url: "https://alltamilnovels.com/",
-      desc: lang === "ta"
-        ? "தமிழ் நாவலாசிரியர்கள், தொடர்கதைகள் மற்றும் இலக்கிய விமர்சனங்களின் தொகுப்பு."
-        : "Comprehensive index of Tamil writers, serial novels, and literary discussions."
-    },
-    {
-      title: "Chillzee Tamil Novels",
-      domain: "chillzee.in",
-      url: "https://www.chillzee.in/",
-      desc: lang === "ta"
-        ? "நவீன தமிழ் காதல், த்ரில்லர் மற்றும் குடும்ப நாவல்களின் முன்னணி தளம்."
-        : "Contemporary romance, mystery, and family drama Tamil stories."
-    }
-  ];
-
-  // Handle Fetch Novel (Search & Fetch Novel #6)
-  const handleFetchNovel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ingestName.trim()) return;
-
-    setIsIngesting(true);
-    setIngestError(null);
-    setIngestResult(null);
-
-    try {
-      const response = await fetch("/api/gemini/ingest-book", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ bookName: ingestName }),
-      });
-
-      const data = await response.json();
-      if (!response.ok || data.error) {
-        throw new Error(data.error || "Could not retrieve the requested Tamil novel.");
-      }
-
-      const fetchedBook: Book = {
-        id: `fetched-${Date.now()}`,
-        title: data.title || ingestName,
-        author: data.author || "Tamil Literature Archive",
-        description: data.description || `Full curated edition of ${ingestName}.`,
-        coverUrl: "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&q=80&w=400",
-        genre: data.genre || "Classic",
-        rating: 5.0,
-        ratingCount: 150,
-        chapters: data.chapters || [],
-        reviews: [],
-        isCustomAI: true,
-      };
-
-      setIngestResult(fetchedBook);
-      onAddCustomBook(fetchedBook);
-    } catch (err: any) {
-      setIngestError(err.message || "Failed to fetch book.");
-    } finally {
-      setIsIngesting(false);
-    }
-  };
-
-  // Filtered books
-  const filteredBooks = useMemo(() => {
-    return books.filter((b) => {
-      const matchesQuery =
-        !searchQuery.trim() ||
-        b.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        b.author.toLowerCase().includes(searchQuery.toLowerCase());
-
-      const matchesGenre = selectedGenre === "all" || b.genre === selectedGenre;
-      const matchesCategory =
-        activeCategory === "all" ||
-        (activeCategory === "classics" && (b.genre === "Classic" || b.genre === "Epic")) ||
-        (activeCategory === "historical" && b.genre === "Adventure") ||
-        (activeCategory === "novels" && b.genre !== "Poetry");
-
-      return matchesQuery && matchesGenre && matchesCategory;
-    });
-  }, [books, searchQuery, selectedGenre, activeCategory]);
 
   return (
-    <div className="space-y-10 font-sans pb-16">
-      
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-[#3B0B12] via-[#4A0E17] to-[#5C121E] text-white p-8 rounded-3xl border border-[#D4AF37]/30 shadow-xl space-y-3">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40 text-xs font-semibold">
-          <LibraryIcon className="w-4 h-4" />
-          <span>{lang === "ta" ? "தமிழ் இலக்கிய டிஜிட்டல் நூலகம்" : "Official Tamil Literature Hub"}</span>
+    <div className="space-y-8 rounded-3xl border border-indigo-400/20 bg-gradient-to-br from-[#070d1f] via-[#0e1738] to-[#17123a] p-5 sm:p-8 text-slate-100 shadow-2xl pb-12">
+      {/* Banner */}
+      <div className="space-y-3 border-b border-indigo-400/20 pb-6">
+        <div className="inline-flex items-center gap-2 rounded-full border border-purple-400/35 bg-purple-500/15 px-3 py-1 text-xs font-semibold text-purple-200">
+          <LibraryIcon className="h-4 w-4 text-blue-300" />
+          <span>{lang === "ta" ? "தமிழ் டிஜிட்டல் நூலகம்" : "Tamil Digital Library"}</span>
         </div>
-        <h1 className="font-serif text-3xl sm:text-4xl font-extrabold text-white">
-          {t("navTamilLibrary")}
-        </h1>
-        <p className="text-xs sm:text-sm text-amber-100/80 max-w-2xl">
+        <h1 className="font-serif text-2xl sm:text-4xl font-extrabold text-white">
           {lang === "ta"
-            ? "சங்க இலக்கியங்கள், காவியங்கள், வரலாற்று நாவல்கள் மற்றும் இணையக் காப்பகங்களை ஒரே இடத்தில் கண்டறியுங்கள்."
-            : "Explore classical Tamil epics, historical novels, short stories, rare archives, and contemporary community hubs."}
+            ? "அனைத்துத் தமிழ் நூல்கள் & காப்பகங்கள்"
+            : "Complete Tamil Library & Verified Archives"}
+        </h1>
+        <p className="max-w-2xl text-xs sm:text-sm text-slate-300">
+          {lang === "ta"
+            ? "12 பிரிவுகளில் பொது உரிமம் பெற்ற செவ்வியல் நூல்கள், உள்ளூர் PDF வாசிப்பு மற்றும் அங்கீகரிக்கப்பட்ட பிரீமியம் பதிப்புகள்."
+            : "Explore all 12 categories with search, verified licensing notices, pagination, and direct links to official public archives."}
         </p>
       </div>
 
-      {/* Category Navigation Pills (#2) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-        {categories.map((cat) => (
+      {/* Search + Type Filters */}
+      <div className="space-y-4 rounded-2xl border border-indigo-400/20 bg-slate-900/60 p-4 backdrop-blur-xl">
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-300" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleCount(PAGE_SIZE);
+              }}
+              placeholder={
+                lang === "ta"
+                  ? "நூல் தலைப்பு, ஆசிரியர் அல்லது பிரிவைத் தேடுக..."
+                  : "Search by book title, author, or category..."
+              }
+              className="w-full rounded-xl border border-indigo-400/25 bg-slate-950/80 py-2.5 pl-10 pr-9 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:border-purple-400 focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: "all", labelTa: "அனைத்தும்", labelEn: "All", icon: Layers },
+              { id: "pdf", labelTa: "PDF", labelEn: "PDFs", icon: FileCheck2 },
+              { id: "free", labelTa: "இலவசம்", labelEn: "Free", icon: BookOpen },
+              { id: "premium", labelTa: "பிரீமியம்", labelEn: "Premium", icon: Crown },
+              { id: "recent", labelTa: "புதியவை", labelEn: "Recent", icon: LibraryIcon },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setTypeFilter(item.id as typeof typeFilter);
+                    setVisibleCount(PAGE_SIZE);
+                  }}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold transition ${
+                    typeFilter === item.id
+                      ? "bg-gradient-to-r from-blue-600 to-purple-600 text-white"
+                      : "border border-white/10 bg-slate-950/70 text-slate-300 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{lang === "ta" ? item.labelTa : item.labelEn}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 12 Category Pills */}
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-white/10">
           <button
-            key={cat.id}
-            onClick={() => setActiveCategory(cat.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-              activeCategory === cat.id
-                ? "bg-[#3B0B12] text-[#D4AF37] border border-[#D4AF37]/40 shadow-md"
-                : "bg-white text-stone-700 border border-[#E2DDD5] hover:bg-stone-50"
+            type="button"
+            onClick={() => setCategory("all")}
+            className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+              activeCategory === "all"
+                ? "bg-purple-500 text-white"
+                : "border border-white/10 bg-slate-950/60 text-slate-300 hover:text-white"
             }`}
           >
-            {cat.label}
+            {lang === "ta" ? "அனைத்துப் பிரிவுகள்" : "All Categories"}
           </button>
-        ))}
+          {TAMIL_CATEGORIES.map((category) => (
+            <button
+              key={category.id}
+              type="button"
+              onClick={() => setCategory(category.id)}
+              className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                activeCategory === category.id
+                  ? "bg-gradient-to-r from-indigo-500 to-purple-500 text-white"
+                  : "border border-white/10 bg-slate-950/60 text-slate-300 hover:text-white"
+              }`}
+            >
+              {lang === "ta" ? category.tamilName : category.englishName}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* SECTION 6: SEARCH & FETCH NOVEL (AI Ingest) */}
-      <div className="p-6 rounded-3xl bg-white border border-[#E2DDD5] shadow-sm space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-serif font-bold text-lg text-[#3B0B12] flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#D4AF37]" />
-            <span>{t("fetchNovelTitle")}</span>
-          </h2>
-          <span className="text-[10px] font-bold text-amber-900 bg-amber-50 px-2.5 py-1 rounded-full">
-            Gemini AI Ingestion
+      {/* Results Grid */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between text-xs text-slate-400">
+          <span className="font-semibold text-white">
+            {lang === "ta"
+              ? `${filteredBooks.length} நூல்கள் கிடைத்துள்ளன`
+              : `${filteredBooks.length} books found`}
+          </span>
+          <span>
+            {lang === "ta"
+              ? `காட்டுவது: ${visibleBooks.length} / ${filteredBooks.length}`
+              : `Showing ${visibleBooks.length} of ${filteredBooks.length}`}
           </span>
         </div>
 
-        <form onSubmit={handleFetchNovel} className="flex flex-col sm:flex-row items-center gap-3">
-          <div className="relative flex-1 w-full">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" />
-            <input
-              type="text"
-              value={ingestName}
-              onChange={(e) => setIngestName(e.target.value)}
-              placeholder={t("fetchPlaceholder")}
-              className="w-full pl-10 pr-4 py-2.5 text-xs rounded-xl bg-[#FDFBF7] border border-[#E2DDD5] text-stone-900 focus:outline-none focus:border-[#3B0B12]"
-            />
+        {visibleBooks.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-indigo-400/25 bg-slate-900/50 p-10 text-center">
+            <p className="font-serif text-base font-bold text-white">
+              {lang === "ta" ? "பொருந்தும் நூல்கள் கிடைக்கவில்லை" : "No matching books found"}
+            </p>
           </div>
-          <button
-            type="submit"
-            disabled={isIngesting}
-            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-[#3B0B12] text-[#D4AF37] font-bold text-xs shadow-md hover:brightness-110 flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>{isIngesting ? "பெறுகிறது..." : t("fetchBtn")}</span>
-          </button>
-        </form>
-
-        {/* Fetch Error or Result */}
-        {ingestError && (
-          <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs border border-red-200">
-            {ingestError}
+        ) : (
+          <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+            {visibleBooks.map((book) => (
+              <TamilBookCard
+                key={book.id}
+                book={book}
+                lang={lang}
+                isBookmarked={bookmarks.includes(book.id)}
+                isPurchased={purchasedBookIds.has(book.id)}
+                progress={readingHistory[book.id]}
+                onSelect={onSelectBook}
+                onToggleBookmark={onToggleBookmark}
+              />
+            ))}
           </div>
         )}
 
-        {ingestResult && (
-          <div className="p-4 rounded-2xl bg-[#F7F2EB] border border-[#D4AF37]/40 flex items-center justify-between gap-4">
-            <div>
-              <span className="text-[10px] font-bold text-emerald-700 uppercase">✓ Successfully Compiled</span>
-              <h3 className="font-serif font-bold text-sm text-[#3B0B12]">{ingestResult.title}</h3>
-              <p className="text-xs text-stone-600">{ingestResult.author}</p>
-            </div>
+        {hasMore && (
+          <div className="flex justify-center pt-3">
             <button
-              onClick={() => onSelectBook(ingestResult.id)}
-              className="px-4 py-2 rounded-xl bg-[#3B0B12] text-[#D4AF37] font-bold text-xs hover:brightness-110 flex items-center gap-1.5"
+              type="button"
+              onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-indigo-400/35 bg-slate-900/80 px-6 py-3 text-xs font-bold text-indigo-100 hover:border-purple-400"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{t("readNow")}</span>
+              <span>
+                {lang === "ta"
+                  ? `மேலும் நூல்கள் (${filteredBooks.length - visibleCount})`
+                  : `Load More (${filteredBooks.length - visibleCount})`}
+              </span>
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
         )}
       </div>
 
-      {/* SECTION: TAMIL BOOKS GRID (#2) */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-serif font-bold text-xl text-[#3B0B12] flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-[#D4AF37]" />
-            <span>{t("navTamilLibrary")} ({filteredBooks.length})</span>
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-          {filteredBooks.map((book) => {
-            const isBookmarked = bookmarks.includes(book.id);
-            return (
-              <div
-                key={book.id}
-                className="group p-3 rounded-2xl bg-white border border-[#E2DDD5] shadow-sm hover:border-[#D4AF37] hover:shadow-xl transition-all duration-300 flex flex-col justify-between"
-              >
-                <div className="aspect-[3/4] w-full mb-3">
-                  <Book3D
-                    coverUrl={book.coverUrl}
-                    title={book.title}
-                    overlay={
-                      <div className="absolute top-2 right-2 flex items-center gap-1">
-                        {book.isPdf && (
-                          <div className="px-1.5 py-0.5 rounded-full bg-[#D4AF37] text-[#3B0B12] text-[9px] font-extrabold shadow-md flex items-center gap-0.5">
-                            <FileText className="w-2.5 h-2.5" />
-                            <span>PDF</span>
-                          </div>
-                        )}
-                        <div className="p-1 rounded-full bg-black/50 text-[#D4AF37] backdrop-blur-md">
-                          <Star className="w-3 h-3 fill-current" />
-                        </div>
-                      </div>
-                    }
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <span className="text-[10px] font-bold text-[#5C121E] uppercase tracking-wider block">
-                    {book.genre}
-                  </span>
-                  <h3 className="font-serif font-bold text-stone-900 text-xs line-clamp-1 group-hover:text-[#3B0B12]">
-                    {book.title}
-                  </h3>
-                  <p className="text-[11px] text-stone-500 truncate">{book.author}</p>
-
-                  <div className="pt-3 flex items-center justify-between border-t border-stone-100 gap-1">
-                    <button
-                      onClick={() => onSelectBook(book.id)}
-                      className="flex-1 py-1.5 rounded-lg bg-[#3B0B12] text-[#D4AF37] text-[10px] font-bold hover:brightness-110 flex items-center justify-center gap-1 shadow-xs"
-                    >
-                      <Play className="w-3 h-3 fill-current" />
-                      <span>{t("readNow")}</span>
-                    </button>
-
-                    <button
-                      onClick={() => onToggleBookmark(book.id)}
-                      className={`p-1.5 rounded-lg border transition-all ${
-                        isBookmarked ? "bg-[#D4AF37] text-[#3B0B12] border-[#D4AF37]" : "border-[#E2DDD5] text-stone-500"
-                      }`}
-                    >
-                      <Bookmark className="w-3.5 h-3.5 fill-current" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* SECTION 5: PERSONAL OFFLINE DOWNLOADS & PRESETS */}
-      <div className="space-y-4">
-        <h2 className="font-serif font-bold text-xl text-[#3B0B12] flex items-center gap-2">
-          <Download className="w-5 h-5 text-[#D4AF37]" />
-          <span>{t("offlinePresetsTitle")}</span>
+      {/* Verified External Archives */}
+      <section className="space-y-4 pt-6 border-t border-white/10">
+        <h2 className="flex items-center gap-2 font-serif text-xl font-bold text-white">
+          <Globe className="h-5 w-5 text-blue-400" />
+          <span>
+            {lang === "ta"
+              ? "அதிகாரப்பூர்வ பொது உரிமக் காப்பகங்கள்"
+              : "Official Public-Domain Archives"}
+          </span>
         </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {books.slice(0, 4).map((book) => (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {onlineArchives.map((arc) => (
             <div
-              key={book.id}
-              className="p-4 rounded-2xl bg-white border border-[#E2DDD5] shadow-sm hover:border-[#D4AF37] transition-all flex gap-4 items-center"
+              key={arc.domain}
+              className="flex flex-col justify-between rounded-2xl border border-indigo-400/20 bg-slate-900/65 p-5 space-y-3"
             >
-              <Book3D coverUrl={book.coverUrl} title={book.title} size="sm" />
-              <div className="flex-1 min-w-0">
-                <h3 className="font-serif font-bold text-sm text-[#3B0B12] truncate">{book.title}</h3>
-                <p className="text-xs text-stone-500 truncate">{book.author}</p>
-                <p className="text-[11px] text-stone-600 line-clamp-1 mt-1">{book.description}</p>
-
-                <div className="pt-2 flex items-center gap-2">
-                  <button
-                    onClick={() => onSelectBook(book.id)}
-                    className="px-3 py-1 rounded-lg bg-[#3B0B12] text-[#D4AF37] text-xs font-bold hover:brightness-110 flex items-center gap-1"
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>{t("openLocalBook")}</span>
-                  </button>
-                </div>
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px] font-bold uppercase text-indigo-300">
+                  {arc.domain}
+                </span>
+                <h3 className="font-serif text-sm font-bold text-white">{arc.title}</h3>
+                <p className="text-xs leading-relaxed text-slate-400">{arc.desc}</p>
               </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* SECTION 3: MAJOR ONLINE ARCHIVES & DATABASES */}
-      <div className="space-y-4">
-        <h2 className="font-serif font-bold text-xl text-[#3B0B12] flex items-center gap-2">
-          <Globe className="w-5 h-5 text-[#D4AF37]" />
-          <span>{t("onlineArchivesTitle")}</span>
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {onlineArchives.map((arc, idx) => (
-            <TiltCard key={idx} className="p-5 rounded-2xl bg-white border border-[#E2DDD5] shadow-sm space-y-3 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold text-stone-400 uppercase">{arc.domain}</span>
-                  <ExternalLink className="w-4 h-4 text-stone-400" />
-                </div>
-                <h3 className="font-serif font-bold text-base text-[#3B0B12] mt-1">{arc.title}</h3>
-                <p className="text-xs text-stone-600 leading-relaxed mt-1">{arc.desc}</p>
-              </div>
-
               <a
                 href={arc.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-2 rounded-xl bg-[#F7F2EB] text-[#3B0B12] font-bold text-xs border border-[#E2DDD5] hover:bg-[#3B0B12] hover:text-[#D4AF37] transition-all flex items-center justify-center gap-1.5"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 py-2 text-xs font-bold text-indigo-100 transition hover:bg-indigo-500/30"
               >
-                <span>{t("visitArchive")}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{lang === "ta" ? "காப்பகம் செல்க" : "Visit Archive"}</span>
+                <ExternalLink className="h-3.5 w-3.5" />
               </a>
-            </TiltCard>
+            </div>
           ))}
         </div>
-      </div>
-
-      {/* SECTION 4: CONTEMPORARY & ROMANTIC NOVEL HUBS */}
-      <div className="space-y-4">
-        <h2 className="font-serif font-bold text-xl text-[#3B0B12] flex items-center gap-2">
-          <Layers className="w-5 h-5 text-[#D4AF37]" />
-          <span>{t("novelHubsTitle")}</span>
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {novelHubs.map((hub, idx) => (
-            <TiltCard key={idx} className="p-5 rounded-2xl bg-white border border-[#E2DDD5] shadow-sm space-y-3 flex flex-col justify-between">
-              <div>
-                <span className="text-[10px] font-mono font-bold text-stone-400 uppercase">{hub.domain}</span>
-                <h3 className="font-serif font-bold text-sm text-[#3B0B12] mt-1">{hub.title}</h3>
-                <p className="text-xs text-stone-600 leading-relaxed mt-1">{hub.desc}</p>
-              </div>
-
-              <a
-                href={hub.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2 rounded-xl bg-[#F7F2EB] text-[#3B0B12] font-bold text-xs border border-[#E2DDD5] hover:bg-[#3B0B12] hover:text-[#D4AF37] transition-all flex items-center justify-center gap-1.5"
-              >
-                <span>{t("openCommunity")}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </TiltCard>
-          ))}
-        </div>
-      </div>
-
+      </section>
     </div>
   );
 }

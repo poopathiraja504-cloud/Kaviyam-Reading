@@ -15,6 +15,21 @@ export interface FirestoreUser {
 
 export interface FirestoreBook {
   id: string;
+  /** Standard schema fields */
+  title?: string;
+  author?: string;
+  category?: string;
+  description?: string;
+  coverImage?: string;
+  pdfUrl?: string;
+  pdfStoragePath?: string;
+  bookType?: "free" | "premium";
+  currency?: string;
+  isFree?: boolean;
+  isPublished?: boolean;
+  licenseInformation?: string;
+  publicationInfo?: string;
+  /** Legacy / existing Kaviyam fields preserved for backward compatibility */
   titleTamil: string;
   titleEnglish?: string;
   slug: string;
@@ -52,4 +67,33 @@ export interface FirestoreBook {
   createdAt?: unknown;
   updatedAt?: unknown;
   createdBy: string;
+}
+
+export interface NewBookInput {
+  title: string;
+  author: string;
+  category: string;
+  description: string;
+  coverUrl: string;
+  pdfUrl: string;
+  price: number;
+  isFree: boolean;
+  isPublished: boolean;
+  currency?: string;
+  language?: "ta" | "en";
+  pdfStoragePath?: string;
+  coverPath?: string;
+  pageCount?: number;
+  publisher?: string;
+  publicationInfo?: string;
+  licenseType?: "public_domain" | "cc" | "original" | "licensed";
+  licenseInformation?: string;
+  licenseUrl?: string;
+  sourceName?: string;
+  sourceUrl?: string;
+  tags?: string[];
+  featured?: boolean;
+  allowOnlineReading?: boolean;
+  allowDownload?: boolean;
+  accessLevel?: "public" | "signed_in";
 }
