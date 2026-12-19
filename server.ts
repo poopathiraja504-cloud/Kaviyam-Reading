@@ -12,6 +12,47 @@ const PORT = 3000;
 
 app.use(express.json());
 
+app.get("/api/youtube/search", async (req, res) => {
+  try {
+    const apiKey = process.env.YOUTUBE_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({ error: "YouTube search is not configured on the server." });
+      return;
+    }
+
+    const queryText = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
+    if (!queryText) {
+      res.status(400).json({ error: "A search query is required." });
+      return;
+    }
+
+    const maxResults = Math.min(Math.max(parseInt(typeof req.query.maxResults === "string" ? req.query.maxResults : "24", 10) || 24, 1), 50);
+    const pageToken = typeof req.query.pageToken === "string" ? req.query.pageToken.slice(0, 200) : "";
+    const url = new URL("https://www.googleapis.com/youtube/v3/search");
+    url.searchParams.set("key", apiKey);
+    url.searchParams.set("part", "snippet");
+    url.searchParams.set("q", queryText);
+    url.searchParams.set("type", "video");
+    url.searchParams.set("videoEmbeddable", "true");
+    url.searchParams.set("videoSyndicated", "true");
+    url.searchParams.set("maxResults", String(maxResults));
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+
+    const response = await fetch(url);
+    const data = await response.json() as { items?: unknown[]; nextPageToken?: string; error?: { message?: string } };
+    if (!response.ok) {
+      res.status(502).json({ error: "YouTube search is temporarily unavailable." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.json({ items: data.items || [], nextPageToken: data.nextPageToken || null });
+  } catch (error) {
+    console.error("YouTube search proxy failed:", error instanceof Error ? error.message : "unknown error");
+    res.status(502).json({ error: "Unable to connect to YouTube search." });
+  }
+});
+
 // Persistent JSON File Path for the Server Backend DB
 const RECORDS_FILE_PATH = path.join(process.cwd(), "records_db.json");
 

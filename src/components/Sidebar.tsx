@@ -183,6 +183,8 @@ export default function Sidebar({
       icon: Home,
       items: [
         { id: "home", labelEn: "Home", labelTa: "முகப்பு", icon: Home },
+        { id: "tamil-videos", labelEn: "Tamil Video Library", labelTa: "தமிழ் காணொளிகள்", icon: Play },
+        { id: "tamil-shorts", labelEn: "Tamil Shorts", labelTa: "தமிழ் Shorts", icon: Layers },
         { id: "explore", labelEn: "Explore", labelTa: "ஆராய்ந்து காண்க", icon: Compass },
       ],
     },

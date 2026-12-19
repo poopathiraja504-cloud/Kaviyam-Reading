@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import { User, Book, SimulatedEmail, SecurityLog, QuizAttempt } from "./types";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { User, Book, SimulatedEmail, SecurityLog, QuizAttempt, PurchaseRecord, ReadingHistoryRecord } from "./types";
 import { PRESET_BOOKS } from "./booksData";
 import { Language, getStoredLanguage, setStoredLanguage } from "./utils/i18n";
 import { BookOpen, ChevronUp, Compass, X, LogIn } from "lucide-react";
@@ -31,6 +31,8 @@ import PublicHero from "./components/PublicHero";
 import Auth from "./components/Auth";
 import TamilDashboard from "./components/TamilDashboard";
 import TamilLibrary from "./components/TamilLibrary";
+import TamilVideoLibrary from "./components/TamilVideoLibrary";
+import TamilShorts from "./components/TamilShorts";
 import Library from "./components/Library";
 import BookDetails from "./components/BookDetails";
 import Reader from "./components/Reader";
@@ -52,7 +54,20 @@ import ComingSoonPage from "./components/ComingSoonPage";
 import SidebarPages from "./components/SidebarPages";
 import LevelsSystem from "./components/LevelsSystem";
 import { awardXp } from "./services/levelService";
-import { getPublishedBooks } from "./services/bookService";
+import { getPublishedBooks, normalizeFirestoreBook } from "./services/bookService";
+import {
+  clearLocalUserReadingData,
+  GUEST_USER_SCOPE,
+  readLocalBookmarks,
+  readLocalReadingHistory,
+  saveReadingProgress,
+  subscribeReadingHistory,
+  subscribeUserBookmarks,
+  subscribeUserPurchases,
+  toggleUserBookmark,
+  writeLocalBookmarks,
+  writeLocalReadingHistory,
+} from "./services/libraryUserService";
 import { getPublishedNovelChapters } from "./services/adminService";
 import type { FirestoreBook } from "./types/firestore";
 
@@ -120,6 +135,8 @@ function tabToPath(tab: string, bookId?: string | null, quizId?: string | null):
   switch (tab) {
     case "home": return "/home";
     case "tamil-library": return "/tamil-library";
+    case "tamil-videos": return "/tamil-videos";
+    case "tamil-shorts": return "/tamil-shorts";
     case "news": return "/news";
     case "catalog": return "/catalog";
     case "quizzes": return "/quizzes";
@@ -140,11 +157,13 @@ function tabToPath(tab: string, bookId?: string | null, quizId?: string | null):
   }
 }
 
-function pathToTab(pathname: string): { tab: string; bookId?: string; quizId?: string; puzzleId?: string } {
+function pathToTab(pathname: string): { tab: string; bookId?: string; isReader?: boolean; quizId?: string; puzzleId?: string } {
   const clean = pathname.toLowerCase().replace(/\/$/, "") || "/";
   if (clean === "/login") return { tab: "login" };
   if (clean === "/home" || clean === "/") return { tab: "home" };
   if (clean === "/tamil-library") return { tab: "tamil-library" };
+  if (clean === "/tamil-videos") return { tab: "tamil-videos" };
+  if (clean === "/tamil-shorts") return { tab: "tamil-shorts" };
   if (clean === "/news") return { tab: "news" };
   if (clean === "/catalog" || clean === "/books" || clean === "/library") return { tab: "catalog" };
   if (clean === "/word-finder") return { tab: "word-finder" };
@@ -168,8 +187,8 @@ function pathToTab(pathname: string): { tab: string; bookId?: string; quizId?: s
   if (clean === "/help" || clean === "/faq") return { tab: "help" };
   if (clean === "/settings") return { tab: "settings" };
   if (clean === "/admin" || clean.startsWith("/admin/")) return { tab: "admin" };
-  if (clean.startsWith("/book/")) return { tab: "catalog", bookId: clean.replace("/book/", "") };
-  if (clean.startsWith("/reader/")) return { tab: "catalog", bookId: clean.replace("/reader/", "") };
+  if (clean.startsWith("/book/")) return { tab: "catalog", bookId: clean.replace("/book/", ""), isReader: false };
+  if (clean.startsWith("/reader/")) return { tab: "catalog", bookId: clean.replace("/reader/", ""), isReader: true };
   
   // Dynamic tab mapping for new sidebar routes
   if (clean.startsWith("/")) {
@@ -181,6 +200,8 @@ function pathToTab(pathname: string): { tab: string; bookId?: string; quizId?: s
 const RECOGNIZED_TABS = [
   "home",
   "tamil-library",
+  "tamil-videos",
+  "tamil-shorts",
   "news",
   "catalog",
   "library",
@@ -280,31 +301,7 @@ const FEATURE_NAMES: Record<string, { en: string; ta: string }> = {
 };
 
 function toLibraryBook(record: FirestoreBook & Record<string, unknown>): Book {
-  const title = record.titleTamil || (typeof record.title === "string" ? record.title : "");
-  const content = record.contentTamil || "";
-  const savedChapters = Array.isArray(record.chapters) ? record.chapters as Book["chapters"] : [];
-  return {
-    id: record.id,
-    title,
-    tamilTitle: title,
-    author: record.authorName || (typeof record.author === "string" ? record.author : ""),
-    description: record.descriptionTamil || (typeof record.description === "string" ? record.description : ""),
-    coverUrl: record.coverUrl || "",
-    genre: record.contentType || "book",
-    chapters: savedChapters.length ? savedChapters : content ? [{ chapterTitle: title, content }] : [],
-    rating: typeof record.rating === "number" ? record.rating : 0,
-    ratingCount: typeof record.ratingCount === "number" ? record.ratingCount : 0,
-    reviews: Array.isArray(record.reviews) ? record.reviews as Book["reviews"] : [],
-    pdfUrl: typeof record.pdfUrl === "string" ? record.pdfUrl : undefined,
-    storagePath: record.filePath,
-    isPdf: record.fileType === "pdf" || Boolean(record.filePath),
-    fileSize: typeof record.fileSize === "number" ? `${Math.round(record.fileSize / 1024 / 1024)} MB` : undefined,
-    pageCount: record.pageCount,
-    allowDownload: record.allowDownload,
-    allowReadOnline: record.allowOnlineReading,
-    isPaid: record.isPaid === true,
-    price: typeof record.price === "number" ? record.price : undefined,
-  };
+  return normalizeFirestoreBook(record);
 }
 
 function getFeatureName(tabId: string, lang: Language): string {
@@ -372,13 +369,19 @@ export default function App() {
   };
 
   // Data State
-  const [books, setBooks] = useState<Book[]>([]);
+  const [books, setBooks] = useState<Book[]>(PRESET_BOOKS);
   const [users, setUsers] = useState<User[]>(INITIAL_USERS);
   const usersRef = useRef(users);
   usersRef.current = users;
-  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [bookmarks, setBookmarks] = useState<string[]>(() => readLocalBookmarks(GUEST_USER_SCOPE));
+  const [readingHistory, setReadingHistory] = useState<Record<string, ReadingHistoryRecord>>(() =>
+    readLocalReadingHistory(GUEST_USER_SCOPE)
+  );
+  const [historyLoaded, setHistoryLoaded] = useState<boolean>(true);
+  const lastActiveUserIdRef = useRef<string | null>(null);
   const [securityLogs, setSecurityLogs] = useState<SecurityLog[]>([]);
   const [emails, setEmails] = useState<SimulatedEmail[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [purchasedBookIds, setPurchasedBookIds] = useState<Set<string>>(new Set());
 
   // Quiz State
@@ -617,6 +620,9 @@ export default function App() {
     setActiveTabState(route.tab);
     if (route.bookId) {
       setSelectedBookIdState(route.bookId);
+      setReaderMode(Boolean(route.isReader));
+    } else {
+      setReaderMode(false);
     }
     if (route.quizId) {
       const found = findQuizById(route.quizId);
@@ -641,7 +647,13 @@ export default function App() {
       }
       const route = pathToTab(pathname);
       setActiveTabState(route.tab);
-      if (route.bookId) setSelectedBookIdState(route.bookId);
+      if (route.bookId) {
+        setSelectedBookIdState(route.bookId);
+        setReaderMode(Boolean(route.isReader));
+      } else {
+        setSelectedBookIdState(null);
+        setReaderMode(false);
+      }
       if (route.quizId) {
         const found = findQuizById(route.quizId);
         const targetId = found ? found.id : route.quizId;
@@ -656,37 +668,49 @@ export default function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, [currentUser]);
 
-  // Load only published records; preset books remain local and are never seeded into production Firestore.
+  // Load published Firestore books and merge cleanly with the local verified catalog
+  // (Firestore documents always take precedence by ID; existing Firestore data is never overwritten).
   useEffect(() => {
     const fetchFirestoreBooks = async () => {
       try {
-        const publishedBooks = await getPublishedBooks(60, Boolean(auth.currentUser));
+        const publishedBooks = await getPublishedBooks(100, Boolean(auth.currentUser));
         if (publishedBooks.length > 0) {
-          const loadedBooks = await Promise.all(publishedBooks.map(async (book) => {
-            let coverUrl = book.coverUrl || "";
-            if (book.coverPath) {
-              try {
-                coverUrl = await getDownloadURL(storageRef(storage, book.coverPath));
-              } catch (error) {
-                console.error(`Could not load cover for book ${book.id}:`, error);
+          const loadedBooks = await Promise.all(
+            publishedBooks.map(async (book) => {
+              let coverUrl = book.coverUrl || book.coverImage || "";
+              if (book.coverPath) {
+                try {
+                  coverUrl = await getDownloadURL(storageRef(storage, book.coverPath));
+                } catch (error) {
+                  console.error(`Could not load cover for book ${book.id}:`, error);
+                }
               }
-            }
-            const chapters = book.contentType === "novel" && book.allowOnlineReading
-              ? await getPublishedNovelChapters(book.id)
-              : [];
-            return toLibraryBook({
-              ...book,
-              coverUrl,
-              ...(book.contentType === "novel" ? { chapters: chapters.map((chapter) => ({
-                id: chapter.id,
-                chapterNumber: chapter.chapterNumber,
-                chapterTitle: chapter.titleTamil,
-                content: chapter.content,
-              })) } : {}),
-            } as FirestoreBook & Record<string, unknown>);
-          }));
-          setBooks(loadedBooks);
-          localStorage.setItem("kaviyam_books", JSON.stringify(loadedBooks));
+              const chapters =
+                book.contentType === "novel" && book.allowOnlineReading
+                  ? await getPublishedNovelChapters(book.id)
+                  : [];
+              return toLibraryBook({
+                ...book,
+                coverUrl,
+                ...(book.contentType === "novel"
+                  ? {
+                      chapters: chapters.map((chapter) => ({
+                        id: chapter.id,
+                        chapterNumber: chapter.chapterNumber,
+                        chapterTitle: chapter.titleTamil,
+                        content: chapter.content,
+                      })),
+                    }
+                  : {}),
+              } as FirestoreBook & Record<string, unknown>);
+            })
+          );
+          const mergedMap = new Map<string, Book>();
+          PRESET_BOOKS.forEach((item) => mergedMap.set(item.id, item));
+          loadedBooks.forEach((item) => mergedMap.set(item.id, item));
+          const merged = Array.from(mergedMap.values());
+          setBooks(merged);
+          localStorage.setItem("kaviyam_books", JSON.stringify(merged));
         } else {
           setBooks(PRESET_BOOKS);
           localStorage.setItem("kaviyam_books", JSON.stringify(PRESET_BOOKS));
@@ -700,26 +724,95 @@ export default function App() {
     fetchFirestoreBooks();
   }, [currentUser?.id]);
 
+  // Strict user data isolation: clear previous user's state whenever active UID changes
+  // (e.g. User A -> logout -> User B, or User A -> Guest).
   useEffect(() => {
-    if (!currentUser || currentUser.id === "guest-user-session") {
+    const nextUserId =
+      currentUser && currentUser.id !== GUEST_USER_SCOPE && auth.currentUser?.uid === currentUser.id
+        ? currentUser.id
+        : GUEST_USER_SCOPE;
+    const prevUserId = lastActiveUserIdRef.current;
+
+    if (prevUserId && prevUserId !== nextUserId) {
+      if (prevUserId !== GUEST_USER_SCOPE) {
+        clearLocalUserReadingData(prevUserId);
+      }
+      setReadingHistory({});
+      setBookmarks([]);
+      setPurchases([]);
+      setPurchasedBookIds(new Set());
+      setUserAttempts([]);
+    }
+    lastActiveUserIdRef.current = nextUserId;
+  }, [currentUser?.id]);
+
+  // Subscribe to verified user purchases (read-only on client)
+  useEffect(() => {
+    if (!currentUser || currentUser.id === GUEST_USER_SCOPE || !auth.currentUser || auth.currentUser.uid !== currentUser.id) {
+      setPurchases([]);
       setPurchasedBookIds(new Set());
       return;
     }
 
-    const purchasesQuery = query(
-      collection(db, "purchases"),
-      where("userId", "==", currentUser.id),
+    return subscribeUserPurchases(
+      currentUser.id,
+      (records) => {
+        setPurchases(records);
+        setPurchasedBookIds(new Set(records.map((r) => r.bookId)));
+      },
+      () => {
+        setPurchases([]);
+        setPurchasedBookIds(new Set());
+      }
     );
-    return onSnapshot(purchasesQuery, (snapshot) => {
-      setPurchasedBookIds(new Set(
-        snapshot.docs
-          .filter((item) => item.data().status === "active")
-          .map((item) => item.data().bookId as string),
-      ));
-    }, (error) => {
-      console.error("Could not load purchased books:", error);
-      setPurchasedBookIds(new Set());
-    });
+  }, [currentUser?.id]);
+
+  // Subscribe to user bookmarks (Firestore for signed-in users, guest localStorage otherwise)
+  useEffect(() => {
+    if (!currentUser || currentUser.id === GUEST_USER_SCOPE || !auth.currentUser || auth.currentUser.uid !== currentUser.id) {
+      clearLocalUserReadingData();
+      setBookmarks(readLocalBookmarks(GUEST_USER_SCOPE));
+      return;
+    }
+
+    const uid = currentUser.id;
+    setBookmarks([]);
+    return subscribeUserBookmarks(
+      uid,
+      (ids) => {
+        setBookmarks(ids);
+        writeLocalBookmarks(ids, uid);
+      },
+      () => {
+        setBookmarks(readLocalBookmarks(uid));
+      }
+    );
+  }, [currentUser?.id]);
+
+  // Subscribe to user reading history (Firestore for signed-in users, guest localStorage otherwise)
+  useEffect(() => {
+    if (!currentUser || currentUser.id === GUEST_USER_SCOPE || !auth.currentUser || auth.currentUser.uid !== currentUser.id) {
+      clearLocalUserReadingData();
+      setReadingHistory(readLocalReadingHistory(GUEST_USER_SCOPE));
+      setHistoryLoaded(true);
+      return;
+    }
+
+    const uid = currentUser.id;
+    setReadingHistory({});
+    setHistoryLoaded(false);
+    return subscribeReadingHistory(
+      uid,
+      (history) => {
+        setReadingHistory(history);
+        writeLocalReadingHistory(history, uid);
+        setHistoryLoaded(true);
+      },
+      () => {
+        setReadingHistory(readLocalReadingHistory(uid));
+        setHistoryLoaded(true);
+      }
+    );
   }, [currentUser?.id]);
 
   // Load User Quiz Attempts from Firestore or LocalStorage
@@ -1002,16 +1095,24 @@ export default function App() {
     }
   };
 
-  // LOGOUT METHOD
+  // LOGOUT METHOD (clears previous user's reading data from state & local cache)
   const handleLogout = async () => {
+    const previousUid = auth.currentUser?.uid || currentUser?.id || null;
     try {
       await signOut(auth);
     } catch (error) {
       console.error("Firebase sign-out failed:", error);
       return;
     }
-    setCurrentUser(null);
+    clearLocalUserReadingData(previousUid);
     localStorage.removeItem("kaviyam_current_user");
+    setCurrentUser(null);
+    setBookmarks([]);
+    setReadingHistory({});
+    setHistoryLoaded(true);
+    setPurchases([]);
+    setPurchasedBookIds(new Set());
+    setUserAttempts([]);
     setSelectedBookIdState(null);
     setReaderMode(false);
     setQuizPlaying(false);
@@ -1021,13 +1122,64 @@ export default function App() {
     addSystemLog("User Logged Out", "Success");
   };
 
-  // Toggle Bookmarks
+  // Toggle Bookmarks (strictly scoped to signed-in UID in Firestore or guest localStorage)
   const handleToggleBookmark = (bookId: string) => {
-    if (!currentUser) return;
+    const isSignedInFirebaseUser = Boolean(
+      currentUser &&
+        currentUser.id !== GUEST_USER_SCOPE &&
+        auth.currentUser?.uid === currentUser.id
+    );
+    const scopeId = isSignedInFirebaseUser && currentUser ? currentUser.id : GUEST_USER_SCOPE;
     const isB = bookmarks.includes(bookId);
-    const updated = isB ? bookmarks.filter((id) => id !== bookId) : [...bookmarks, bookId];
-    saveBookmarks(updated);
+    const updated = isB ? bookmarks.filter((id) => id !== bookId) : [bookId, ...bookmarks];
+    setBookmarks(updated);
+    writeLocalBookmarks(updated, scopeId);
+
+    if (isSignedInFirebaseUser && currentUser) {
+      void toggleUserBookmark(currentUser.id, bookId, isB).catch((error) => {
+        console.error("Could not sync bookmark to Firestore:", error);
+      });
+    }
   };
+
+  // Persist PDF reading progress (Firestore `reading_history` for signed-in users, guest localStorage otherwise)
+  const handleReadingProgressChange = useCallback(
+    (bookId: string, page: number, totalPages: number) => {
+      const isSignedInFirebaseUser = Boolean(
+        currentUser &&
+          currentUser.id !== GUEST_USER_SCOPE &&
+          auth.currentUser?.uid === currentUser.id
+      );
+      const scopeId = isSignedInFirebaseUser && currentUser ? currentUser.id : GUEST_USER_SCOPE;
+      const safePage = Math.max(1, Math.floor(page));
+      const safeTotal = totalPages > 0 ? Math.max(safePage, Math.floor(totalPages)) : 0;
+      const progress =
+        safeTotal > 0 ? Math.min(100, Math.round((safePage / safeTotal) * 100)) : 0;
+      const nowIso = new Date().toISOString();
+      const record: ReadingHistoryRecord = {
+        id: `${scopeId}_${bookId}`,
+        userId: scopeId,
+        bookId,
+        lastPage: safePage,
+        currentPage: safePage,
+        ...(safeTotal > 0 ? { totalPages: safeTotal, progress, progressPercent: progress } : {}),
+        updatedAt: nowIso,
+        lastReadAt: nowIso,
+      };
+      setReadingHistory((prev) => {
+        const next = { ...prev, [bookId]: record };
+        writeLocalReadingHistory(next, scopeId);
+        return next;
+      });
+
+      if (isSignedInFirebaseUser && currentUser) {
+        void saveReadingProgress(currentUser.id, bookId, safePage, safeTotal).catch((error) => {
+          console.error("Could not sync reading progress to Firestore:", error);
+        });
+      }
+    },
+    [currentUser]
+  );
 
   // Chapter Reading Completion Award
   const handleChapterComplete = async (chapterNum: number) => {
@@ -1058,15 +1210,24 @@ export default function App() {
   };
 
   const handleDownloadBook = async (book: Book, cachedBlob?: Blob) => {
-    if (book.storagePath && book.allowDownload !== true) {
+    const isPremium = Boolean(
+      (book.isPaid || book.isFree === false || book.bookType === "premium") &&
+        Number(book.numericPrice ?? book.price ?? 0) > 0
+    );
+    if (isPremium && !purchasedBookIds.has(book.id)) {
+      window.alert("இந்த கட்டண நூலைப் பதிவிறக்க முதலில் பாதுகாப்பாகக் கொள்முதல் செய்ய வேண்டும்.");
+      return;
+    }
+    const storagePath = book.pdfStoragePath || book.storagePath;
+    if (storagePath && book.allowDownload !== true) {
       window.alert("இந்த நூலைப் பதிவிறக்க அனுமதி இல்லை.");
       return;
     }
 
     try {
       let blob = cachedBlob;
-      if (!blob && book.storagePath) {
-        blob = await getBlob(storageRef(storage, book.storagePath));
+      if (!blob && storagePath) {
+        blob = await getBlob(storageRef(storage, storagePath));
       }
 
       if (!blob && book.pdfUrl) {
@@ -1261,10 +1422,22 @@ export default function App() {
 
   // 3. AUTHENTICATED: READER MODE (FULL SCREEN)
   if (readerMode && selectedBook) {
-    if (selectedBook.storagePath || selectedBook.pdfUrl) {
+    if (selectedBook.pdfStoragePath || selectedBook.storagePath || selectedBook.pdfUrl) {
       return (
         <StoragePdfReader
           book={selectedBook}
+          initialPage={
+            readingHistory[selectedBook.id]?.lastPage ??
+            readingHistory[selectedBook.id]?.currentPage ??
+            readingChapterNum ??
+            1
+          }
+          progressReady={historyLoaded}
+          onProgressChange={(page, totalPages) =>
+            handleReadingProgressChange(selectedBook.id, page, totalPages)
+          }
+          isPurchased={purchasedBookIds.has(selectedBook.id)}
+          lang={lang}
           onClose={() => {
             setReaderMode(false);
             navigateTo("catalog", selectedBook.id);
@@ -1289,9 +1462,13 @@ export default function App() {
     );
   }
 
+  const isDarkLibraryRoute =
+    Boolean(selectedBookId) ||
+    ["home", "tamil-library", "catalog", "library", "mybooks"].includes(activeTab);
+
   // 4. AUTHENTICATED: MAIN WEBSITE LAYOUT
   return (
-    <div className="min-h-screen bg-[#FDFBF7] flex flex-col font-sans text-stone-900 selection:bg-[#F5E6B3] selection:text-[#3B0B12] max-w-full overflow-x-hidden">
+    <div className={`min-h-screen flex flex-col font-sans max-w-full overflow-x-hidden transition-colors ${isDarkLibraryRoute ? "bg-[#060b18] text-slate-100 selection:bg-purple-500/40 selection:text-white" : "bg-[#FDFBF7] text-stone-900 selection:bg-[#F5E6B3] selection:text-[#3B0B12]"}`}>
       
       {/* Header Bar */}
       <Header
@@ -1399,12 +1576,24 @@ export default function App() {
           {activeTab === "home" && !selectedBookId && (
             <PublicHero
               lang={lang}
+              totalBooks={books.length}
+              readablePdfCount={
+                books.filter((b) => Boolean(b.hasVerifiedPdf || b.pdfUrl || b.pdfStoragePath || b.storagePath)).length
+              }
+              categoryCount={12}
               onBrowseBooks={() => navigateTo("tamil-library")}
               onStartReading={() => {
-                const firstBook = books[0] || PRESET_BOOKS[0];
-                navigateTo("catalog", firstBook.id);
-                setReadingChapterNum(1);
+                const readable =
+                  books.find((b) => Boolean(b.hasVerifiedPdf || b.pdfUrl || b.pdfStoragePath || b.storagePath)) ||
+                  PRESET_BOOKS[0];
+                setSelectedBookIdState(readable.id);
+                setReadingChapterNum(
+                  readingHistory[readable.id]?.lastPage ??
+                    readingHistory[readable.id]?.currentPage ??
+                    1
+                );
                 setReaderMode(true);
+                window.history.pushState({}, "", `/reader/${readable.id}`);
               }}
               onPlayIntro={() => setIsIntroOpen(true)}
               onGuestLogin={() => handleGuestLogin(false)}
@@ -1464,6 +1653,8 @@ export default function App() {
             {selectedBookId && selectedBook ? (
               <BookDetails
                 book={selectedBook}
+                allBooks={books}
+                onSelectBook={(id) => navigateTo("catalog", id)}
                 onBack={() => navigateTo(activeTab)}
                 onStartReading={(chNum) => {
                   setReadingChapterNum(chNum || 1);
@@ -1475,6 +1666,15 @@ export default function App() {
                 lang={lang}
                 onDownloadBook={(book) => { void handleDownloadBook(book); }}
                 purchased={purchasedBookIds.has(selectedBook.id)}
+                purchaseRecord={purchases.find((p) => p.bookId === selectedBook.id)}
+                purchasedBookIds={purchasedBookIds}
+                bookmarks={bookmarks}
+                readingHistory={readingHistory}
+                isSignedIn={Boolean(currentUser && currentUser.id !== "guest-user-session" && auth.currentUser?.uid === currentUser.id)}
+                onRequireLogin={() => {
+                  setAuthInitialMode("login");
+                  navigateTo("login");
+                }}
                 onPurchased={() => setPurchasedBookIds((current) => new Set([...current, selectedBook.id]))}
               />
             ) : (
@@ -1487,6 +1687,9 @@ export default function App() {
                     bookmarks={bookmarks}
                     onToggleBookmark={handleToggleBookmark}
                     onAddCustomBook={handleAddCustomBook}
+                    onViewAllBooks={() => navigateTo("tamil-library")}
+                    purchasedBookIds={purchasedBookIds}
+                    readingHistory={readingHistory}
                     lang={lang}
                   />
                 )}
@@ -1499,6 +1702,8 @@ export default function App() {
                     bookmarks={bookmarks}
                     onToggleBookmark={handleToggleBookmark}
                     onAddCustomBook={handleAddCustomBook}
+                    purchasedBookIds={purchasedBookIds}
+                    readingHistory={readingHistory}
                     lang={lang}
                     externalCategory={activeCategory}
                     onCategoryChange={(cat) => {
@@ -1508,6 +1713,12 @@ export default function App() {
                   />
                 )}
 
+                {/* ROUTE: TAMIL VIDEO LIBRARY (/tamil-videos) */}
+                {activeTab === "tamil-videos" && <TamilVideoLibrary lang={lang} />}
+
+                {/* ROUTE: TAMIL SHORTS (/tamil-shorts) */}
+                {activeTab === "tamil-shorts" && <TamilShorts lang={lang} />}
+
                 {/* ROUTE: CATALOG LIBRARY (/catalog) */}
                 {(activeTab === "catalog" || activeTab === "library") && (
                   <Library
@@ -1515,6 +1726,8 @@ export default function App() {
                     onSelectBook={(id) => navigateTo("catalog", id)}
                     bookmarks={bookmarks}
                     onToggleBookmark={handleToggleBookmark}
+                    purchasedBookIds={purchasedBookIds}
+                    readingHistory={readingHistory}
                     lang={lang}
                   />
                 )}
@@ -1524,8 +1737,15 @@ export default function App() {
                   <MyBooks
                     books={books}
                     bookmarks={bookmarks}
+                    purchases={purchases}
+                    readingHistory={readingHistory}
                     onSelectBook={(id) => navigateTo("catalog", id)}
                     onRemoveBookmark={handleToggleBookmark}
+                    isSignedIn={Boolean(currentUser && currentUser.id !== "guest-user-session" && auth.currentUser?.uid === currentUser.id)}
+                    onSignInClick={() => {
+                      setAuthInitialMode("login");
+                      navigateTo("login");
+                    }}
                     lang={lang}
                   />
                 )}

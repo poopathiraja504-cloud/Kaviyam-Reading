@@ -8,9 +8,10 @@ import AdminDashboard from "./AdminDashboard";
 import AdminNotifications from "./AdminNotifications";
 import AdminReviewModeration from "./AdminReviewModeration";
 import AdminUsersManager from "./AdminUsersManager";
+import AdminTamilVideos from "./AdminTamilVideos";
 import type { FirestoreBook } from "../types/firestore";
 
-type AdminPage = "dashboard" | "books" | "novels" | "chapters" | "users" | "notifications" | "reviews" | "settings" | "tools";
+type AdminPage = "dashboard" | "books" | "novels" | "chapters" | "users" | "notifications" | "reviews" | "settings" | "tools" | "videos" | "shorts";
 
 const NAV_ITEMS: Array<{ id: AdminPage; title: string; href: string; icon: typeof LayoutDashboard }> = [
   { id: "dashboard", title: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
@@ -19,6 +20,8 @@ const NAV_ITEMS: Array<{ id: AdminPage; title: string; href: string; icon: typeo
   { id: "chapters", title: "Chapters", href: "/admin/chapters", icon: Activity },
   { id: "users", title: "Users", href: "/admin/users", icon: Users },
   { id: "notifications", title: "Notifications", href: "/admin/notifications", icon: Bell },
+  { id: "videos", title: "Tamil Videos", href: "/admin/videos", icon: Activity },
+  { id: "shorts", title: "Tamil Shorts", href: "/admin/shorts", icon: Activity },
   { id: "reviews", title: "Reviews", href: "/admin/reviews", icon: ShieldCheck },
   { id: "settings", title: "Settings", href: "/admin/settings", icon: Settings2 },
   { id: "tools", title: "Legacy tools", href: "/admin/tools", icon: ChevronLeft },
@@ -65,6 +68,12 @@ export default function AdminWorkspace({
       break;
     case "notifications":
       content = <AdminNotifications />;
+      break;
+    case "videos":
+      content = <AdminTamilVideos collectionName="tamil_videos" />;
+      break;
+    case "shorts":
+      content = <AdminTamilVideos collectionName="tamil_shorts" />;
       break;
     case "reviews":
       content = <AdminReviewModeration />;

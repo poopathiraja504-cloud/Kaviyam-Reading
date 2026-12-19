@@ -16,7 +16,42 @@ service cloud.firestore {
     function hasPurchased(bookId) {
       return signedIn()
         && exists(/databases/$(database)/documents/purchases/$(request.auth.uid + "_" + bookId))
-        && get(/databases/$(database)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.status == "active";
+        && (
+          get(/databases/$(database)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.status == "active"
+          || get(/databases/$(database)/documents/purchases/$(request.auth.uid + "_" + bookId)).data.paymentStatus == "verified"
+        );
+    }
+
+    function validCanonicalBookData(data) {
+      return data.title is string
+        && data.author is string
+        && data.category is string
+        && data.description is string
+        && data.coverUrl is string
+        && data.pdfUrl is string
+        && (data.price is int || data.price is float)
+        && data.price >= 0
+        && data.isFree is bool
+        && data.isPublished is bool
+        && (data.isFree || data.price > 0)
+        && data.createdAt is timestamp;
+    }
+
+    function validLegacyBookData(data) {
+      return data.titleTamil is string
+        && data.slug is string
+        && data.authorName is string
+        && data.descriptionTamil is string
+        && data.contentType in ["book", "novel", "short_story", "poetry", "article", "politics", "history", "children", "current_affairs", "news_link"]
+        && data.language in ["ta", "en"]
+        && data.licenseType in ["public_domain", "cc", "original", "licensed"]
+        && data.copyrightStatus in ["cleared", "public_domain", "cc", "licensed"]
+        && data.allowOnlineReading is bool
+        && data.allowDownload is bool
+        && (!data.isPaid || ((data.price is int || data.price is float) && data.price > 0 && data.price <= 100000))
+        && data.accessLevel in ["public", "signed_in"]
+        && data.published is bool
+        && data.createdBy == request.auth.uid;
     }
 
     match /users/{uid} {
@@ -37,31 +72,23 @@ service cloud.firestore {
     }
 
     match /books/{bookId} {
-      allow read: if (resource.data.published == true
+      allow read: if resource.data.isPublished == true
+        || (resource.data.published == true
           && resource.data.accessLevel == "public")
         || (signedIn() && resource.data.published == true
           && resource.data.accessLevel == "signed_in")
         || isEditor();
       allow create: if isEditor()
-        && request.resource.data.titleTamil is string
-        && request.resource.data.slug is string
-        && request.resource.data.authorName is string
-        && request.resource.data.descriptionTamil is string
-        && request.resource.data.contentType in ["book", "novel", "short_story", "poetry", "article", "politics", "history", "children", "current_affairs", "news_link"]
-        && request.resource.data.language in ["ta", "en"]
-        && request.resource.data.licenseType in ["public_domain", "cc", "original", "licensed"]
-        && request.resource.data.copyrightStatus in ["cleared", "public_domain", "cc", "licensed"]
-        && request.resource.data.allowOnlineReading is bool
-        && request.resource.data.allowDownload is bool
-        && (!request.resource.data.isPaid || request.resource.data.price in [10, 20, 30, 50])
-        && request.resource.data.accessLevel in ["public", "signed_in"]
-        && request.resource.data.published is bool
-        && request.resource.data.createdBy == request.auth.uid;
+        && (validLegacyBookData(request.resource.data) || validCanonicalBookData(request.resource.data));
       allow update: if isEditor()
-        && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.licenseType in ["public_domain", "cc", "original", "licensed"]
-        && request.resource.data.allowDownload is bool
-        && request.resource.data.published is bool;
+        && (!("createdBy" in resource.data) || request.resource.data.createdBy == resource.data.createdBy)
+        && (!("createdAt" in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+        && (
+          (!("published" in request.resource.data) || request.resource.data.published is bool)
+          && (!("isPublished" in request.resource.data) || request.resource.data.isPublished is bool)
+          && (!("isFree" in request.resource.data) || request.resource.data.isFree is bool)
+          && (!("price" in request.resource.data) || ((request.resource.data.price is int || request.resource.data.price is float) && request.resource.data.price >= 0))
+        );
       allow delete: if isAdmin();
     }
 
@@ -120,14 +147,63 @@ service cloud.firestore {
       allow create, update, delete: if signedIn() && request.auth.uid == uid;
     }
 
+    match /reading_history/{historyId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if signedIn()
+        && historyId == request.auth.uid + "_" + request.resource.data.bookId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.bookId is string
+        && request.resource.data.bookId.size() > 0
+        && request.resource.data.bookId.size() <= 128
+        && request.resource.data.lastPage is int
+        && request.resource.data.lastPage >= 1
+        && (!("currentPage" in request.resource.data) || (request.resource.data.currentPage is int && request.resource.data.currentPage >= 1))
+        && (!("totalPages" in request.resource.data) || (request.resource.data.totalPages is int && request.resource.data.totalPages >= request.resource.data.lastPage))
+        && (!("progress" in request.resource.data) || ((request.resource.data.progress is int || request.resource.data.progress is float) && request.resource.data.progress >= 0 && request.resource.data.progress <= 100))
+        && request.resource.data.updatedAt is timestamp;
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && historyId == request.auth.uid + "_" + resource.data.bookId
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.bookId == resource.data.bookId
+        && request.resource.data.lastPage is int
+        && request.resource.data.lastPage >= 1
+        && (!("currentPage" in request.resource.data) || (request.resource.data.currentPage is int && request.resource.data.currentPage >= 1))
+        && (!("totalPages" in request.resource.data) || (request.resource.data.totalPages is int && request.resource.data.totalPages >= request.resource.data.lastPage))
+        && (!("progress" in request.resource.data) || ((request.resource.data.progress is int || request.resource.data.progress is float) && request.resource.data.progress >= 0 && request.resource.data.progress <= 100))
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /bookmarks/{bookmarkId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if signedIn()
+        && bookmarkId == request.auth.uid + "_" + request.resource.data.bookId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.bookId is string
+        && request.resource.data.bookId.size() > 0
+        && request.resource.data.bookId.size() <= 128
+        && request.resource.data.createdAt is timestamp;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
     match /purchases/{purchaseId} {
-      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
       allow create, update, delete: if false;
     }
 
     match /payments/{paymentId} {
       allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
       allow create, update, delete: if false;
+    }
+
+    match /webhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /razorpayPaymentLocks/{paymentId} {
+      allow read, write: if false;
     }
 
     match /chapters/{chapterId} {
@@ -215,6 +291,34 @@ service cloud.firestore {
           && request.resource.data.rating <= 5
           && request.resource.data.comment is string
           && request.resource.data.comment.size() <= 2000);
+      allow delete: if isAdmin();
+    }
+
+    match /tamil_videos/{videoId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.title is string
+        && request.resource.data.youtubeVideoId is string
+        && request.resource.data.youtubeUrl is string
+        && request.resource.data.category is string
+        && request.resource.data.published is bool
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin()
+        && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if isAdmin();
+    }
+
+    match /tamil_shorts/{shortId} {
+      allow read: if resource.data.published == true || isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.title is string
+        && request.resource.data.youtubeVideoId is string
+        && request.resource.data.youtubeUrl is string
+        && request.resource.data.category is string
+        && request.resource.data.published is bool
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin()
+        && request.resource.data.createdBy == resource.data.createdBy;
       allow delete: if isAdmin();
     }
 
